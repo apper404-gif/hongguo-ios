@@ -471,6 +471,11 @@ struct DetailView: View {
     @State var episodes: [Episode] = []
     @State var errorText = ""
     let cols = [GridItem(.adaptive(minimum: 64))]
+    var resumeIndex: Int {
+        guard let last = store.history.first(where: { $0.id == series.id })?.lastEpisode,
+              let i = episodes.firstIndex(where: { $0.number == last }) else { return 0 }
+        return i
+    }
     var body: some View {
         ZStack {
             GlassBG()
@@ -505,9 +510,11 @@ struct DetailView: View {
                     }
                     if !episodes.isEmpty {
                         NavigationLink {
-                            PlayerView(series: series, episodes: episodes, index: 0, store: store)
+                            PlayerView(series: series, episodes: episodes,
+                                       index: resumeIndex, store: store)
                         } label: {
-                            Label("立即播放", systemImage: "play.fill")
+                            Label(resumeIndex > 0 ? "继续播放第\(episodes[resumeIndex].number)集" : "立即播放",
+                                  systemImage: "play.fill")
                                 .frame(maxWidth: .infinity, minHeight: 48)
                         }
                         .buttonStyle(.borderedProminent)
@@ -671,6 +678,27 @@ struct PlayerView: View {
         .onDisappear { player?.pause() }
     }
 
+    func preloadNext() {
+        guard index + 1 < episodes.count, let c = store.ensureClient() else { return }
+        let next = episodes[index + 1]
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ep-\(next.id).mp4")
+        guard !FileManager.default.fileExists(atPath: file.path) else { return }
+        Task.detached(priority: .background) {
+            guard let result = try? await c.resolvePlayback(next.id),
+                  let stream = result.playback.streams.filter({ !$0.url.isEmpty })
+                      .max(by: { $0.height < $1.height }),
+                  let url = URL(string: stream.url) else { return }
+            if stream.protected {
+                guard let key = result.contentKey?.key,
+                      let (data, _) = try? await URLSession.shared.data(from: url),
+                      let plain = CENCDecrypt.decrypt(data: data, keyHex: key)
+                else { return }
+                try? plain.write(to: file)
+            }
+        }
+    }
+
     func load() async {
         player?.pause(); player = nil; errorText = ""
         guard episodes.indices.contains(index), let c = store.ensureClient() else { return }
@@ -687,14 +715,16 @@ struct PlayerView: View {
                 guard let key = result.contentKey?.key, !key.isEmpty else {
                     errorText = "这集加密且没拿到密钥"; return
                 }
-                errorText = "正在下载解密…"
-                let (data, _) = try await URLSession.shared.data(from: url)
-                guard let plain = CENCDecrypt.decrypt(data: data, keyHex: key) else {
-                    errorText = "解密失败"; return
-                }
                 let file = FileManager.default.temporaryDirectory
                     .appendingPathComponent("ep-\(episodes[index].id).mp4")
-                try plain.write(to: file)
+                if !FileManager.default.fileExists(atPath: file.path) {
+                    errorText = "正在下载解密…"
+                    let (data, _) = try await URLSession.shared.data(from: url)
+                    guard let plain = CENCDecrypt.decrypt(data: data, keyHex: key) else {
+                        errorText = "解密失败"; return
+                    }
+                    try plain.write(to: file)
+                }
                 playURL = file
                 errorText = ""
             }
@@ -702,6 +732,7 @@ struct PlayerView: View {
             player = p
             p.play()
             p.rate = rate
+            preloadNext()
         } catch { errorText = "播放失败：\(error.localizedDescription)" }
     }
 }
