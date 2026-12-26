@@ -99,11 +99,13 @@ final class Store: ObservableObject {
         guard let c = ensureClient(), !q.isEmpty else { return }
         loading = true; defer { loading = false }
         do {
-            let page = try await c.search(q, options: SearchOptions(tab: "剧集"))
+            let page = try await c.search(q, options: SearchOptions(pageSize: 20, tab: "剧集"))
             searchItems = page.items
+            // 海报后台补，不挡结果显示
             if searchItems.contains(where: { $0.coverUrl.isEmpty }) {
-                let details = try? await c.getSeriesBatch(searchItems.map(\.id))
-                if let details {
+                let ids = searchItems.map(\.id)
+                Task {
+                    guard let details = try? await c.getSeriesBatch(ids) else { return }
                     let covers = Dictionary(uniqueKeysWithValues:
                         details.compactMap { d in d.series.map { ($0.id, $0.coverUrl) } })
                     searchItems = searchItems.map { item in
