@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import AVFoundation
 import Openhongguo
 
 @main
@@ -650,6 +651,7 @@ struct DetailView: View {
 
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
+    var fill: Bool = false
     final class LayerView: UIView {
         let playerLayer = AVPlayerLayer()
         override init(frame: CGRect) {
@@ -671,8 +673,18 @@ struct PlayerLayerView: UIViewRepresentable {
     }
     func updateUIView(_ v: LayerView, context: Context) {
         if v.playerLayer.player !== player { v.playerLayer.player = player }
+        v.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
         v.setNeedsLayout()
     }
+}
+
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = .systemBlue
+        return v
+    }
+    func updateUIView(_ v: AVRoutePickerView, context: Context) {}
 }
 
 struct PlayerView: View {
@@ -689,11 +701,16 @@ struct PlayerView: View {
     @State var progress: Double = 0
     @State var isLandscape = false
     @State var isPaused = false
+    @State var showMore = false
+    @State var maxHeight = 720
+    @State var fillScreen = false
+    @State var fontScale: CGFloat = 1.0
+    @State var notice = ""
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let player {
-                PlayerLayerView(player: player).ignoresSafeArea()
+                PlayerLayerView(player: player, fill: fillScreen).ignoresSafeArea()
             } else if !errorText.isEmpty {
                 VStack(spacing: 14) {
                     Text(errorText).foregroundStyle(.white).multilineTextAlignment(.center)
@@ -742,21 +759,7 @@ struct PlayerView: View {
                             .padding(.vertical, 14).padding(.leading, 24)
                             .contentShape(Rectangle())
                         }
-                        Menu {
-                            Button {
-                                store.toggleFav(series)
-                            } label: {
-                                Label(store.isFav(series.id) ? "取消收藏" : "收藏",
-                                      systemImage: store.isFav(series.id) ? "heart.fill" : "heart")
-                            }
-                            Button { showEpisodes = true } label: {
-                                Label("选集", systemImage: "list.bullet")
-                            }
-                            Button { toggleLandscape() } label: {
-                                Label(isLandscape ? "竖屏播放" : "横屏播放",
-                                      systemImage: "arrow.up.left.and.arrow.down.right")
-                            }
-                        } label: {
+                        Button { showMore = true } label: {
                             Image(systemName: "ellipsis")
                                 .font(.title2).bold()
                                 .rotationEffect(.degrees(90))
@@ -770,7 +773,7 @@ struct PlayerView: View {
                     Spacer()
                     VStack(alignment: .leading, spacing: 8) {
                         Text(series.title)
-                            .font(.title3).bold().foregroundStyle(.white).lineLimit(1)
+                            .font(.system(size: 20 * fontScale)).bold().foregroundStyle(.white).lineLimit(1)
                         Text(episodes.indices.contains(index)
                              ? "第\(episodes[index].number)集 / 全\(episodes.count)集" : "")
                             .font(.subheadline).foregroundStyle(.white.opacity(0.85))
@@ -834,6 +837,76 @@ struct PlayerView: View {
             if v.translation.height < -60, index < episodes.count - 1 { index += 1 }
             if v.translation.height > 60, index > 0 { index -= 1 }
         })
+
+        .sheet(isPresented: $showMore) {
+            NavigationStack {
+                List {
+                    Section("当前倍速") {
+                        HStack {
+                            ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0, 2.5, 3.0], id: \.self) { r in
+                                Button("\(r, specifier: "%.2g")x") {
+                                    rate = r; player?.rate = r
+                                }
+                                .font(.subheadline)
+                                .padding(.horizontal, 8).padding(.vertical, 6)
+                                .background(rate == r ? Color.blue : Color.gray.opacity(0.15),
+                                            in: Capsule())
+                                .foregroundStyle(rate == r ? .white : .primary)
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Section("清晰度") {
+                        HStack {
+                            ForEach([360, 480, 540, 720, 1080], id: \.self) { h in
+                                Button("\(h)P") {
+                                    maxHeight = h; showMore = false
+                                    Task { await load() }
+                                }
+                                .font(.subheadline)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(maxHeight == h ? Color.blue : Color.gray.opacity(0.15),
+                                            in: Capsule())
+                                .foregroundStyle(maxHeight == h ? .white : .primary)
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Button {
+                        store.toggleFav(series)
+                    } label: {
+                        Label(store.isFav(series.id) ? "取消收藏" : "收藏",
+                              systemImage: store.isFav(series.id) ? "heart.fill" : "heart")
+                    }
+                    Button {
+                        showMore = false; showControls = false
+                    } label: { Label("退出清屏", systemImage: "rectangle.on.rectangle.slash") }
+                    Button {
+                        notice = "本集已缓存到本地，离线可播"
+                    } label: { Label("下载到本地", systemImage: "arrow.down.circle") }
+                    Menu {
+                        Button("小") { fontScale = 0.85 }
+                        Button("标准") { fontScale = 1.0 }
+                        Button("大") { fontScale = 1.2 }
+                    } label: { Label("字体大小", systemImage: "textformat.size") }
+                    Menu {
+                        Button("还原画幅（原始比例）") { fillScreen = false }
+                        Button("满屏播放（可能裁切）") { fillScreen = true }
+                    } label: { Label("画幅设置", systemImage: "aspectratio") }
+                    HStack {
+                        Label("投屏", systemImage: "tv")
+                        Spacer()
+                        AirPlayButton().frame(width: 44, height: 44)
+                    }
+                    if !notice.isEmpty {
+                        Text(notice).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .navigationTitle("更多")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showEpisodes) {
             NavigationStack {
                 ScrollView {
@@ -895,7 +968,7 @@ struct PlayerView: View {
         do {
             let result = try await c.resolvePlayback(episodes[index].id)
             let streams = result.playback.streams.filter { !$0.url.isEmpty }
-            guard let stream = streams.max(by: { $0.height < $1.height }),
+            guard let stream = streams.filter({ $0.height <= maxHeight }).max(by: { $0.height < $1.height }) ?? streams.min(by: { $0.height < $1.height }),
                   let url = URL(string: stream.url) else {
                 errorText = "这集没有可用播放地址"; return
             }
@@ -905,7 +978,7 @@ struct PlayerView: View {
                     errorText = "这集加密且没拿到密钥"; return
                 }
                 let file = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ep2-\(episodes[index].id).mp4")
+                    .appendingPathComponent("ep2-\(episodes[index].id)-\(maxHeight).mp4")
                 if !FileManager.default.fileExists(atPath: file.path) {
                     errorText = "正在下载解密…"
                     let (data, _) = try await URLSession.shared.data(from: url)
