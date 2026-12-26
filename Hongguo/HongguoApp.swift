@@ -741,6 +741,8 @@ struct PlayerView: View {
     @State var fontScale: CGFloat = 1.0
     @State var notice = ""
     @State var hideTask: Task<Void, Never>?
+    @State var loadingEpisode = false
+    @State var dragOffset: CGFloat = 0
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -871,10 +873,16 @@ struct PlayerView: View {
                 hideTask?.cancel()
             }
         }
-        .gesture(DragGesture(minimumDistance: 60).onEnded { v in
-            if v.translation.height < -60, index < episodes.count - 1 { index += 1 }
-            if v.translation.height > 60, index > 0 { index -= 1 }
-        })
+        .offset(y: dragOffset)
+        .gesture(DragGesture(minimumDistance: 20)
+            .onChanged { v in dragOffset = v.translation.height * 0.4 }
+            .onEnded { v in
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    dragOffset = 0
+                    if v.translation.height < -60, index < episodes.count - 1 { index += 1 }
+                    if v.translation.height > 60, index > 0 { index -= 1 }
+                }
+            })
 
         .sheet(isPresented: $showMore) {
             NavigationStack {
@@ -990,22 +998,27 @@ struct PlayerView: View {
     }
 
     func preloadNext() {
-        guard index + 1 < episodes.count, let c = store.ensureClient() else { return }
-        let next = episodes[index + 1]
-        let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ep2-\(next.id).mp4")
-        guard !FileManager.default.fileExists(atPath: file.path) else { return }
-        Task.detached(priority: .background) {
-            guard let result = try? await c.resolvePlayback(next.id),
-                  let stream = result.playback.streams.filter({ !$0.url.isEmpty })
-                      .max(by: { $0.height < $1.height }),
-                  let url = URL(string: stream.url) else { return }
-            if stream.protected {
-                guard let key = result.contentKey?.key,
-                      let (data, _) = try? await URLSession.shared.data(from: url),
-                      let plain = CENCDecrypt.decrypt(data: data, keyHex: key)
-                else { return }
-                try? plain.write(to: file)
+        guard let c = store.ensureClient() else { return }
+        for offset in 1...2 {
+            guard index + offset < episodes.count else { continue }
+            let next = episodes[index + offset]
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ep2-\(next.id)-\(maxHeight).mp4")
+            guard !FileManager.default.fileExists(atPath: file.path) else { continue }
+            let h = maxHeight
+            Task.detached(priority: .background) {
+                guard let result = try? await c.resolvePlayback(next.id),
+                      let stream = result.playback.streams.filter({ !$0.url.isEmpty && $0.height <= h })
+                          .max(by: { $0.height < $1.height })
+                          ?? result.playback.streams.min(by: { $0.height < $1.height }),
+                      let url = URL(string: stream.url) else { return }
+                if stream.protected {
+                    guard let key = result.contentKey?.key,
+                          let (data, _) = try? await URLSession.shared.data(from: url),
+                          let plain = CENCDecrypt.decrypt(data: data, keyHex: key)
+                    else { return }
+                    try? plain.write(to: file)
+                }
             }
         }
     }
@@ -1029,7 +1042,7 @@ struct PlayerView: View {
                 let file = FileManager.default.temporaryDirectory
                     .appendingPathComponent("ep2-\(episodes[index].id)-\(maxHeight).mp4")
                 if !FileManager.default.fileExists(atPath: file.path) {
-                    errorText = "正在下载解密…"
+                    loadingEpisode = true
                     let (data, _) = try await URLSession.shared.data(from: url)
                     guard let plain = CENCDecrypt.decrypt(data: data, keyHex: key) else {
                         errorText = "解密失败"; return
@@ -1048,6 +1061,7 @@ struct PlayerView: View {
                     progress = t.seconds / dur
                 }
             }
+            loadingEpisode = false
             p.play()
             p.rate = rate
             isPaused = false
