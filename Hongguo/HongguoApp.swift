@@ -449,6 +449,7 @@ struct SearchView: View {
     @ObservedObject var store: Store
     @State var query = ""
     @State var historyWords: [String] = UserDefaults.standard.stringArray(forKey: "searchWords") ?? []
+    @State var searchTask: Task<Void, Never>?
     var body: some View {
         NavigationStack {
             ZStack {
@@ -480,6 +481,16 @@ struct SearchView: View {
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索短剧名称、演员、关键词")
+            .onChange(of: query) { _, newValue in
+                // 边打字边出内容：停顿0.4秒自动搜
+                searchTask?.cancel()
+                let q = newValue.trimmingCharacters(in: .whitespaces)
+                guard q.count >= 1 else { store.searchItems = []; return }
+                searchTask = Task {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    if !Task.isCancelled { await store.search(q) }
+                }
+            }
             .onSubmit(of: .search) {
                 let q = query.trimmingCharacters(in: .whitespaces)
                 guard !q.isEmpty else { return }
