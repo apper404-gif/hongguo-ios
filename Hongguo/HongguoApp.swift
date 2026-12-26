@@ -723,6 +723,8 @@ struct PlayerView: View {
                                     .font(.title3).bold()
                             }
                             .foregroundStyle(.white)
+                            .padding(.vertical, 14).padding(.trailing, 24)
+                            .contentShape(Rectangle())
                         }
                         Spacer()
                         Menu {
@@ -737,6 +739,8 @@ struct PlayerView: View {
                                 Text("\(rate, specifier: "%.2g")x").font(.title3).bold()
                             }
                             .foregroundStyle(.white)
+                            .padding(.vertical, 14).padding(.leading, 24)
+                            .contentShape(Rectangle())
                         }
                     }
                     .padding(.horizontal, 16)
