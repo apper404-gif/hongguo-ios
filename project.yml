@@ -12,6 +12,7 @@ targets:
     type: application
     platform: iOS
     sources: [Hongguo]
+    resources: [Hongguo/Assets.xcassets]
     dependencies:
       - package: Openhongguo
     settings:
@@ -22,8 +23,8 @@ targets:
         INFOPLIST_KEY_UILaunchStoryboardName: ""
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
-        MARKETING_VERSION: "1.2.1"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.2.2"
+        CURRENT_PROJECT_VERSION: "6"
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: true
