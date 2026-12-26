@@ -569,7 +569,7 @@ struct PlayerLayerView: UIViewRepresentable {
         override init(frame: CGRect) {
             super.init(frame: frame)
             backgroundColor = .black
-            playerLayer.videoGravity = .resizeAspectFill
+            playerLayer.videoGravity = .resizeAspect
             layer.addSublayer(playerLayer)
         }
         required init?(coder: NSCoder) { fatalError() }
@@ -590,6 +590,7 @@ struct PlayerLayerView: UIViewRepresentable {
 }
 
 struct PlayerView: View {
+    @Environment(\.dismiss) var dismiss
     let series: SeriesSummary
     let episodes: [Episode]
     @State var index: Int
@@ -616,6 +617,18 @@ struct PlayerView: View {
             if showControls {
                 // 参考红果短剧播放页：右侧竖排按钮 + 底部剧名/选集
                 VStack {
+                    HStack {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.headline).foregroundStyle(.white)
+                                .padding(11)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
                     Spacer()
                     HStack(alignment: .bottom, spacing: 12) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -669,7 +682,7 @@ struct PlayerView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(showControls ? .visible : .hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(true)
         .onTapGesture {
