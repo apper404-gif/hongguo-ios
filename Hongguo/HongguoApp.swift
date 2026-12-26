@@ -136,6 +136,8 @@ struct ContentView: View {
         TabView {
             HomeView(store: store)
                 .tabItem { Label("短剧", systemImage: "flame") }
+            RankView(store: store)
+                .tabItem { Label("排行榜", systemImage: "crown") }
             SearchView(store: store)
                 .tabItem { Label("搜索", systemImage: "magnifyingglass") }
             MineView(store: store)
@@ -332,6 +334,90 @@ struct SeriesGrid: View {
             }
         }
         .padding(.horizontal)
+    }
+}
+
+
+struct RankView: View {
+    @ObservedObject var store: Store
+    @State var board = "热播榜"
+    var rows: [SeriesSummary] {
+        switch board {
+        case "收藏榜":
+            return store.favorites.map {
+                SeriesSummary(id: $0.id, title: $0.title, description: "",
+                              coverUrl: $0.coverUrl, episodeCount: $0.episodeCount)
+            }
+        case "新剧榜":
+            return Array(store.items.reversed())
+        default:
+            return store.items
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                GlassBG()
+                VStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        ForEach(["热播榜", "新剧榜", "收藏榜"], id: \.self) { b in
+                            Button(b) { board = b }
+                                .font(.subheadline).bold()
+                                .padding(.horizontal, 18).padding(.vertical, 9)
+                                .background(board == b ? Color.blue : Color.white.opacity(0.7),
+                                            in: Capsule())
+                                .foregroundStyle(board == b ? .white : .primary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal)
+                    if rows.isEmpty {
+                        Spacer()
+                        Text(board == "收藏榜" ? "还没收藏，先去短剧页逛逛" : "加载中…")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 12) {
+                                ForEach(Array(rows.enumerated()), id: \.element.id) { i, item in
+                                    NavigationLink {
+                                        DetailView(series: item, store: store)
+                                    } label: {
+                                        HStack(spacing: 14) {
+                                            Text("\(i + 1)")
+                                                .font(.title3).bold().foregroundStyle(.white)
+                                                .frame(width: 40, height: 40)
+                                                .background(i < 3 ? Color.orange : Color.gray,
+                                                            in: Circle())
+                                            AsyncImage(url: URL(string: item.coverUrl)) { img in
+                                                img.resizable().scaledToFill()
+                                            } placeholder: { Color.gray.opacity(0.3) }
+                                            .frame(width: 60, height: 80)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(item.title).font(.headline)
+                                                    .foregroundStyle(.primary).lineLimit(2)
+                                                Text("全\(item.episodeCount)集")
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(12)
+                                        .background(.white.opacity(0.75),
+                                                    in: RoundedRectangle(cornerRadius: 18))
+                                    }
+                                }
+                            }
+                            .padding(.horizontal)
+                            .padding(.bottom, 90)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("排行榜")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { if store.items.isEmpty { await store.loadCategory("精选") } }
+        }
     }
 }
 
@@ -600,6 +686,8 @@ struct PlayerView: View {
     @State var showControls = true
     @State var showEpisodes = false
     @State var rate: Float = 1.0
+    @State var progress: Double = 0
+    @State var isLandscape = false
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -615,69 +703,83 @@ struct PlayerView: View {
                 ProgressView().tint(.white)
             }
             if showControls {
-                // 参考红果短剧播放页：右侧竖排按钮 + 底部剧名/选集
                 VStack {
                     HStack {
-                        Button {
-                            dismiss()
+                        Button { dismiss() } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left").bold()
+                                Text(episodes.indices.contains(index)
+                                     ? "第\(episodes[index].number)集" : "")
+                                    .font(.headline).bold()
+                            }
+                            .foregroundStyle(.white)
+                        }
+                        Spacer()
+                        Menu {
+                            ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
+                                Button("\(r, specifier: "%.2g")x") {
+                                    rate = r; player?.rate = r
+                                }
+                            }
                         } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.headline).foregroundStyle(.white)
-                                .padding(11)
-                                .background(.ultraThinMaterial, in: Circle())
+                            HStack(spacing: 4) {
+                                Image(systemName: "gauge.with.dots.needle.50percent")
+                                Text("\(rate, specifier: "%.2g")x").bold()
+                            }
+                            .foregroundStyle(.white)
                         }
-                        Spacer()
                     }
                     .padding(.horizontal, 16)
+                    .padding(.top, 8)
                     Spacer()
-                    HStack(alignment: .bottom, spacing: 12) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(series.title)
-                                .font(.headline).bold().foregroundStyle(.white)
-                                .lineLimit(1)
-                            Text(episodes.indices.contains(index)
-                                 ? "第\(episodes[index].number)集 / 全\(episodes.count)集" : "")
-                                .font(.caption).foregroundStyle(.white.opacity(0.85))
-                            Button {
-                                showEpisodes = true
-                            } label: {
-                                Label("选集", systemImage: "list.bullet")
-                                    .font(.caption).bold()
-                                    .padding(.horizontal, 14).padding(.vertical, 7)
-                                    .background(.ultraThinMaterial, in: Capsule())
-                                    .foregroundStyle(.white)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(series.title)
+                            .font(.title3).bold().foregroundStyle(.white).lineLimit(1)
+                        Text(episodes.indices.contains(index)
+                             ? "第\(episodes[index].number)集 / 全\(episodes.count)集" : "")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.35)).frame(height: 3)
+                                Capsule().fill(.white)
+                                    .frame(width: geo.size.width * progress, height: 3)
+                                Circle().fill(.white).frame(width: 10, height: 10)
+                                    .offset(x: geo.size.width * progress - 5)
                             }
+                            .frame(height: 20)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                                let ratio = min(max(v.location.x / geo.size.width, 0), 1)
+                                if let player, let dur = player.currentItem?.duration.seconds,
+                                   dur.isFinite, dur > 0 {
+                                    player.seek(to: CMTime(seconds: dur * ratio,
+                                                           preferredTimescale: 600))
+                                    progress = ratio
+                                }
+                            })
                         }
-                        Spacer()
-                        VStack(spacing: 22) {
-                            Button {
-                                store.toggleFav(series)
-                            } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: store.isFav(series.id) ? "heart.fill" : "heart")
-                                        .font(.title2)
-                                        .foregroundStyle(store.isFav(series.id) ? .red : .white)
-                                    Text("收藏").font(.caption2).foregroundStyle(.white)
+                        .frame(height: 20)
+                        HStack(spacing: 14) {
+                            Button { showEpisodes = true } label: {
+                                HStack {
+                                    Text("选集 · 全\(episodes.count)集 · 免费观看")
+                                        .font(.subheadline)
+                                    Spacer()
                                 }
+                                .padding(.horizontal, 16).padding(.vertical, 14)
+                                .background(.white.opacity(0.22),
+                                            in: RoundedRectangle(cornerRadius: 14))
+                                .foregroundStyle(.white)
                             }
-                            Menu {
-                                ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
-                                    Button("\(r, specifier: "%.2g")x") {
-                                        rate = r; player?.rate = r
-                                    }
-                                }
-                            } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: "gauge.with.dots.needle.50percent")
-                                        .font(.title2).foregroundStyle(.white)
-                                    Text("\(rate, specifier: "%.2g")x")
-                                        .font(.caption2).foregroundStyle(.white)
-                                }
+                            Button { toggleLandscape() } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .font(.title3).foregroundStyle(.white)
+                                    .frame(width: 44, height: 44)
                             }
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 28)
+                    .padding(.bottom, 24)
                 }
             }
         }
@@ -715,6 +817,14 @@ struct PlayerView: View {
         }
         .task(id: index) { await load() }
         .onDisappear { player?.pause() }
+    }
+
+    func toggleLandscape() {
+        isLandscape.toggle()
+        let mask: UIInterfaceOrientationMask = isLandscape ? .landscapeRight : .portrait
+        if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+        }
     }
 
     func preloadNext() {
@@ -769,6 +879,13 @@ struct PlayerView: View {
             }
             let p = AVPlayer(url: playURL)
             player = p
+            p.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
+                queue: .main) { t in
+                if let dur = p.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
+                    progress = t.seconds / dur
+                }
+            }
             p.play()
             p.rate = rate
             preloadNext()
