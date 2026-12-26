@@ -717,10 +717,10 @@ struct PlayerView: View {
                             if isLandscape { toggleLandscape() } else { dismiss() }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "chevron.left").bold()
+                                Image(systemName: "chevron.left").font(.title2).bold()
                                 Text(episodes.indices.contains(index)
                                      ? "第\(episodes[index].number)集" : "")
-                                    .font(.headline).bold()
+                                    .font(.title3).bold()
                             }
                             .foregroundStyle(.white)
                         }
@@ -733,8 +733,8 @@ struct PlayerView: View {
                             }
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: "gauge.with.dots.needle.50percent")
-                                Text("\(rate, specifier: "%.2g")x").bold()
+                                Image(systemName: "gauge.with.dots.needle.50percent").font(.title2)
+                                Text("\(rate, specifier: "%.2g")x").font(.title3).bold()
                             }
                             .foregroundStyle(.white)
                         }
