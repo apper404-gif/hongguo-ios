@@ -627,14 +627,27 @@ struct PlayerView: View {
         do {
             let result = try await c.resolvePlayback(episodes[index].id)
             let streams = result.playback.streams.filter { !$0.url.isEmpty }
-            let playable = streams.filter { !$0.protected }
-            guard let stream = playable.max(by: { $0.height < $1.height }),
+            guard let stream = streams.max(by: { $0.height < $1.height }),
                   let url = URL(string: stream.url) else {
-                errorText = streams.isEmpty ? "这集没有可用播放地址"
-                    : "这集只有加密流（\(streams.count)档），正在适配解密播放"
-                return
+                errorText = "这集没有可用播放地址"; return
             }
-            let p = AVPlayer(url: url)
+            var playURL = url
+            if stream.protected {
+                guard let key = result.contentKey?.key, !key.isEmpty else {
+                    errorText = "这集加密且没拿到密钥"; return
+                }
+                errorText = "正在下载解密…"
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard let plain = CENCDecrypt.decrypt(data: data, keyHex: key) else {
+                    errorText = "解密失败"; return
+                }
+                let file = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ep-\(episodes[index].id).mp4")
+                try plain.write(to: file)
+                playURL = file
+                errorText = ""
+            }
+            let p = AVPlayer(url: playURL)
             player = p
             p.play()
             p.rate = rate
