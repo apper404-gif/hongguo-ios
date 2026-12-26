@@ -102,6 +102,29 @@ final class Store: ObservableObject {
         do {
             let page = try await c.search(q, options: SearchOptions(pageSize: 20, tab: "剧集"))
             searchItems = page.items
+            // 模糊查询：结果少时拆词/截段再搜，合并去重，标题含关键词的排前面
+            if searchItems.count < 8, q.count >= 3 {
+                var keywords = q.split(separator: " ").map(String.init)
+                if keywords.count == 1 {
+                    let chars = Array(q)
+                    keywords = [String(chars.prefix(2)),
+                                String(chars.dropFirst(2).prefix(3)),
+                                String(chars.suffix(3))]
+                }
+                var seen = Set(searchItems.map(\.id))
+                for kw in keywords where kw.count >= 2 && kw != q {
+                    if let more = try? await c.search(
+                        kw, options: SearchOptions(pageSize: 20, tab: "剧集")) {
+                        for item in more.items where !seen.contains(item.id) {
+                            seen.insert(item.id)
+                            searchItems.append(item)
+                        }
+                    }
+                }
+                searchItems.sort {
+                    $0.title.contains(q) && !$1.title.contains(q)
+                }
+            }
             // 海报后台补，不挡结果显示
             if searchItems.contains(where: { $0.coverUrl.isEmpty }) {
                 let ids = searchItems.map(\.id)
@@ -116,7 +139,7 @@ final class Store: ObservableObject {
                     }
                 }
             }
-            errorText = page.items.isEmpty ? "没搜到，换个剧名试试" : ""
+            errorText = searchItems.isEmpty ? "没搜到，换个剧名试试" : ""
         } catch { errorText = "搜索失败：\(error.localizedDescription)" }
     }
 }
