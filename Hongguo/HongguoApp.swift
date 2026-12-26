@@ -606,40 +606,58 @@ struct PlayerView: View {
                 ProgressView().tint(.white)
             }
             if showControls {
+                // 参考红果短剧播放页：右侧竖排按钮 + 底部剧名/选集
                 VStack {
-                    HStack {
-                        Text(episodes.indices.contains(index)
-                             ? "\(series.title) · 第\(episodes[index].number)集" : series.title)
-                            .font(.subheadline).bold().foregroundStyle(.white)
-                            .lineLimit(1)
-                        Spacer()
-                        Button {
-                            store.toggleFav(series)
-                        } label: {
-                            Image(systemName: store.isFav(series.id) ? "heart.fill" : "heart")
-                                .foregroundStyle(store.isFav(series.id) ? .red : .white)
-                                .padding(10)
-                                .background(.ultraThinMaterial, in: Circle())
-                        }
-                    }
                     Spacer()
-                    HStack {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(series.title)
+                                .font(.headline).bold().foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(episodes.indices.contains(index)
+                                 ? "第\(episodes[index].number)集 / 全\(episodes.count)集" : "")
+                                .font(.caption).foregroundStyle(.white.opacity(0.85))
+                            Button {
+                                showEpisodes = true
+                            } label: {
+                                Label("选集", systemImage: "list.bullet")
+                                    .font(.caption).bold()
+                                    .padding(.horizontal, 14).padding(.vertical, 7)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .foregroundStyle(.white)
+                            }
+                        }
                         Spacer()
-                        Menu("倍速 \(rate, specifier: "%.2g")x") {
-                            ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
-                                Button("\(r, specifier: "%.2g")x") {
-                                    rate = r; player?.rate = r
+                        VStack(spacing: 22) {
+                            Button {
+                                store.toggleFav(series)
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(systemName: store.isFav(series.id) ? "heart.fill" : "heart")
+                                        .font(.title2)
+                                        .foregroundStyle(store.isFav(series.id) ? .red : .white)
+                                    Text("收藏").font(.caption2).foregroundStyle(.white)
+                                }
+                            }
+                            Menu {
+                                ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
+                                    Button("\(r, specifier: "%.2g")x") {
+                                        rate = r; player?.rate = r
+                                    }
+                                }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Image(systemName: "gauge.with.dots.needle.50percent")
+                                        .font(.title2).foregroundStyle(.white)
+                                    Text("\(rate, specifier: "%.2g")x")
+                                        .font(.caption2).foregroundStyle(.white)
                                 }
                             }
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(.ultraThinMaterial, in: Capsule())
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 28)
                 }
-                .padding()
             }
         }
         .navigationBarTitleDisplayMode(.inline)
