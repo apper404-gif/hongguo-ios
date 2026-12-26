@@ -627,12 +627,12 @@ struct PlayerView: View {
         do {
             let result = try await c.resolvePlayback(episodes[index].id)
             let streams = result.playback.streams.filter { !$0.url.isEmpty }
-            guard let stream = streams.max(by: { $0.height < $1.height }),
+            let playable = streams.filter { !$0.protected }
+            guard let stream = playable.max(by: { $0.height < $1.height }),
                   let url = URL(string: stream.url) else {
-                errorText = "这集没有可用播放地址"; return
-            }
-            if stream.protected {
-                errorText = "这集是加密流，当前版本暂不能播"; return
+                errorText = streams.isEmpty ? "这集没有可用播放地址"
+                    : "这集只有加密流（\(streams.count)档），正在适配解密播放"
+                return
             }
             let p = AVPlayer(url: url)
             player = p
