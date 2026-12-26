@@ -894,6 +894,7 @@ struct PlayerView: View {
             }
         }
         .offset(y: dragOffset)
+        .background(Color.black.ignoresSafeArea())
         .gesture(DragGesture(minimumDistance: 20)
             .onChanged { v in dragOffset = v.translation.height }
             .onEnded { v in
