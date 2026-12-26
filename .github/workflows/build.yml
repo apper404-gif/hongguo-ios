@@ -25,10 +25,10 @@ jobs:
           test -n "$APP"
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qr Hongguo-v1.4.6.ipa Payload
-          ls -lh Hongguo-v1.4.6.ipa
+          zip -qr Hongguo-v1.4.7.ipa Payload
+          ls -lh Hongguo-v1.4.7.ipa
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.4.6
-          files: Hongguo-v1.4.6.ipa
+          tag_name: v1.4.7
+          files: Hongguo-v1.4.7.ipa
