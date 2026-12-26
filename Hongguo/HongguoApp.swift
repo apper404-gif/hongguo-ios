@@ -1050,6 +1050,15 @@ struct PlayerView: View {
             }
             p.play()
             p.rate = rate
+            isPaused = false
+            // 自动连播：播完自动下一集
+            NotificationCenter.default.removeObserver(
+                self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
+            NotificationCenter.default.addObserver(
+                forName: .AVPlayerItemDidPlayToEndTime,
+                object: p.currentItem, queue: .main) { _ in
+                if index < episodes.count - 1 { index += 1 }
+            }
             preloadNext()
         } catch { errorText = "播放失败：\(error.localizedDescription)" }
     }
