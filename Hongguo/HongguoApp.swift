@@ -834,6 +834,413 @@ struct PlayerView: View {
                         Text(episodes.indices.contains(index)
                              ? "第\(episodes[index].number)集 / 全\(episodes.count)集" : "")
                             .font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                        HStack(spacing: 14) {
+                                            Text("\(i + 1)")
+                                                .font(.title3).bold().foregroundStyle(.white)
+                                                .frame(width: 40, height: 40)
+                                                .background(i < 3 ? Color.orange : Color.gray,
+                                                            in: Circle())
+                                            AsyncImage(url: URL(string: item.coverUrl)) { img in
+                                                img.resizable().scaledToFill()
+                                            } placeholder: { Color.gray.opacity(0.3) }
+                                            .frame(width: 60, height: 80)
+                                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                Text(item.title).font(.headline)
+                                                    .foregroundStyle(.primary).lineLimit(2)
+                                                Text("全\(item.episodeCount)集")
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                        }
+                                        .padding(12)
+                                        .background(.white.opacity(0.75),
+                                                    in: RoundedRectangle(cornerRadius: 18))
+                                    }
+                                }
+                            }
+                            .padding(.horizontal)
+                            .padding(.bottom, 90)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("排行榜")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { if store.items.isEmpty { await store.loadCategory("精选") } }
+        }
+    }
+}
+
+struct SearchView: View {
+    @ObservedObject var store: Store
+    @State var query = ""
+    @State var historyWords: [String] = UserDefaults.standard.stringArray(forKey: "searchWords") ?? []
+    @State var searchTask: Task<Void, Never>?
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                GlassBG()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if store.searchItems.isEmpty && !historyWords.isEmpty {
+                            HStack {
+                                Text("搜索历史").font(.headline)
+                                Spacer()
+                                Button("清空") {
+                                    historyWords = []
+                                    UserDefaults.standard.removeObject(forKey: "searchWords")
+                                }.font(.caption)
+                            }.padding(.horizontal)
+                            FlowWords(words: historyWords) { w in
+                                query = w; Task { await store.search(w) }
+                            }
+                        }
+                        SeriesGrid(items: store.searchItems, store: store)
+                        if store.loading { ProgressView().frame(maxWidth: .infinity) }
+                        if !store.errorText.isEmpty {
+                            Text(store.errorText).font(.footnote).frame(maxWidth: .infinity)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+            }
+            .navigationTitle("搜索")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "搜索短剧名称、演员、关键词")
+            .onChange(of: query) { _, newValue in
+                // 边打字边出内容：停顿0.4秒自动搜
+                searchTask?.cancel()
+                let q = newValue.trimmingCharacters(in: .whitespaces)
+                guard q.count >= 1 else { store.searchItems = []; return }
+                searchTask = Task {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    if !Task.isCancelled { await store.search(q) }
+                }
+            }
+            .onSubmit(of: .search) {
+                let q = query.trimmingCharacters(in: .whitespaces)
+                guard !q.isEmpty else { return }
+                historyWords.removeAll { $0 == q }
+                historyWords.insert(q, at: 0)
+                UserDefaults.standard.set(Array(historyWords.prefix(20)), forKey: "searchWords")
+                Task { await store.search(q) }
+            }
+        }
+    }
+}
+
+struct FlowWords: View {
+    let words: [String]
+    let tap: (String) -> Void
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(words, id: \.self) { w in
+                    Button(w) { tap(w) }
+                        .padding(.horizontal, 14).padding(.vertical, 7)
+                        .background(.white.opacity(0.6), in: Capsule())
+                        .foregroundStyle(.primary)
+                }
+            }.padding(.horizontal)
+        }
+    }
+}
+
+struct MineView: View {
+    @ObservedObject var store: Store
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                GlassBG()
+                List {
+                    Section("我的收藏") {
+                        if store.favorites.isEmpty { Text("还没有收藏").foregroundStyle(.secondary) }
+                        ForEach(store.favorites) { f in
+                            NavigationLink {
+                                DetailView(series: SeriesSummary(id: f.id, title: f.title,
+                                                                  coverUrl: f.coverUrl,
+                                                                  episodeCount: f.episodeCount),
+                                           store: store)
+                            } label: { SavedRow(item: f) }
+                        }
+                        .onDelete { idx in
+                            store.favorites.remove(atOffsets: idx); store.save()
+                        }
+                    }
+                    Section("观看历史") {
+                        if store.history.isEmpty { Text("还没有观看记录").foregroundStyle(.secondary) }
+                        ForEach(store.history) { h in
+                            NavigationLink {
+                                DetailView(series: SeriesSummary(id: h.id, title: h.title,
+                                                                  coverUrl: h.coverUrl,
+                                                                  episodeCount: h.episodeCount),
+                                           store: store)
+                            } label: { SavedRow(item: h) }
+                        }
+                        .onDelete { idx in
+                            store.history.remove(atOffsets: idx); store.save()
+                        }
+                        if !store.history.isEmpty {
+                            Button("清空历史记录", role: .destructive) {
+                                store.history = []; store.save()
+                            }
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
+            }
+            .navigationTitle("我的")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+struct SavedRow: View {
+    let item: SavedSeries
+    var body: some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: URL(string: item.coverUrl)) { img in
+                img.resizable().aspectRatio(3/4, contentMode: .fill)
+            } placeholder: { Color.gray.opacity(0.3) }
+            .frame(width: 48, height: 64).clipped().cornerRadius(8)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title).lineLimit(1)
+                Text("看到第\(item.lastEpisode)集 · 全\(item.episodeCount)集")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct DetailView: View {
+    let series: SeriesSummary
+    @ObservedObject var store: Store
+    @State var episodes: [Episode] = []
+    @State var errorText = ""
+    let cols = [GridItem(.adaptive(minimum: 64))]
+    var resumeIndex: Int {
+        guard let last = store.history.first(where: { $0.id == series.id })?.lastEpisode,
+              let i = episodes.firstIndex(where: { $0.number == last }) else { return 0 }
+        return i
+    }
+    var body: some View {
+        ZStack {
+            GlassBG()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    AsyncImage(url: URL(string: series.coverUrl)) { img in
+                        img.resizable().aspectRatio(contentMode: .fill)
+                    } placeholder: { Color.gray.opacity(0.3) }
+                    .frame(height: 260).clipped().cornerRadius(20)
+                    Text(series.title).font(.title2).bold()
+                    HStack(spacing: 10) {
+                        if series.episodeCount > 0 {
+                            Text("全\(series.episodeCount)集").font(.caption)
+                                .padding(.horizontal, 10).padding(.vertical, 5)
+                                .background(.white.opacity(0.6), in: Capsule())
+                        }
+                        Button {
+                            store.toggleFav(series)
+                        } label: {
+                            Label(store.isFav(series.id) ? "已收藏" : "收藏",
+                                  systemImage: store.isFav(series.id) ? "heart.fill" : "heart")
+                        }
+                        .buttonStyle(.bordered)
+                        ShareLink(item: series.title) {
+                            Label("分享", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if !series.description.isEmpty {
+                        Text(series.description).font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if !episodes.isEmpty {
+                        NavigationLink {
+                            PlayerView(series: series, episodes: episodes,
+                                       index: resumeIndex, store: store)
+                        } label: {
+                            Label(resumeIndex > 0 ? "继续播放第\(episodes[resumeIndex].number)集" : "立即播放",
+                                  systemImage: "play.fill")
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    if !errorText.isEmpty { Text(errorText).foregroundStyle(.red) }
+                    if episodes.isEmpty && errorText.isEmpty { ProgressView() }
+                    LazyVGrid(columns: cols, spacing: 10) {
+                        ForEach(episodes, id: \.id) { ep in
+                            NavigationLink {
+                                PlayerView(series: series, episodes: episodes,
+                                           index: episodes.firstIndex(of: ep) ?? 0, store: store)
+                            } label: {
+                                Text("\(ep.number)")
+                                    .frame(maxWidth: .infinity, minHeight: 42)
+                                    .background(.white.opacity(0.6),
+                                                in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .disabled(!ep.playable)
+                        }
+                    }
+                }
+                .padding()
+            }
+        }
+        .navigationTitle("详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await loadEpisodes() }
+    }
+
+    func loadEpisodes() async {
+        guard episodes.isEmpty, let c = store.ensureClient() else { return }
+        do {
+            var all: [Episode] = []
+            var cursor: String? = nil
+            for _ in 0..<10 {
+                let page = try await c.listEpisodes(series.id,
+                                                    options: EpisodeOptions(cursor: cursor, pageSize: 100))
+                all += page.items
+                if !page.hasMore || page.cursor.isEmpty { break }
+                cursor = page.cursor
+            }
+            episodes = all.sorted { $0.number < $1.number }
+            if episodes.isEmpty { errorText = "没有分集数据" }
+        } catch { errorText = "分集加载失败：\(error.localizedDescription)" }
+    }
+}
+
+struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+    var fill: Bool = false
+    final class LayerView: UIView {
+        let playerLayer = AVPlayerLayer()
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .black
+            playerLayer.videoGravity = .resizeAspect
+            layer.addSublayer(playerLayer)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            playerLayer.frame = bounds
+        }
+    }
+    func makeUIView(context: Context) -> LayerView {
+        let v = LayerView()
+        v.playerLayer.player = player
+        return v
+    }
+    func updateUIView(_ v: LayerView, context: Context) {
+        if v.playerLayer.player !== player { v.playerLayer.player = player }
+        v.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        v.setNeedsLayout()
+    }
+}
+
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = .systemBlue
+        return v
+    }
+    func updateUIView(_ v: AVRoutePickerView, context: Context) {}
+}
+
+struct PlayerView: View {
+    @Environment(\.dismiss) var dismiss
+    let series: SeriesSummary
+    let episodes: [Episode]
+    @State var index: Int
+    @ObservedObject var store: Store
+    @State var player: AVPlayer?
+    @State var errorText = ""
+    @State var showControls = true
+    @State var showEpisodes = false
+    @State var rate: Float = 1.0
+    @State var progress: Double = 0
+    @State var isLandscape = false
+    @State var isPaused = false
+    @State var showMore = false
+    @State var maxHeight = 720
+    @State var fillScreen = false
+    @State var fontScale: CGFloat = 1.0
+    @State var notice = ""
+    @State var hideTask: Task<Void, Never>?
+    @State var loadingEpisode = false
+    @State var dragOffset: CGFloat = 0
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let player {
+                PlayerLayerView(player: player, fill: fillScreen).ignoresSafeArea()
+            } else if !errorText.isEmpty {
+                VStack(spacing: 14) {
+                    Text(errorText).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
+                    Button("重试") { Task { await load() } }
+                        .buttonStyle(.borderedProminent)
+                }.padding()
+            } else {
+                ProgressView().tint(.white)
+            }
+            if isPaused {
+                Image(systemName: "pause.fill")
+                    .font(.system(size: 72))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(28)
+                    .background(.black.opacity(0.35), in: Circle())
+            }
+            if showControls {
+                VStack {
+                    HStack {
+                        Button {
+                            if isLandscape { toggleLandscape() } else { dismiss() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "chevron.left").font(.title2).bold()
+                                Text(episodes.indices.contains(index)
+                                     ? "第\(episodes[index].number)集" : "")
+                                    .font(.title3).bold()
+                            }
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.vertical, 14).padding(.trailing, 24)
+                            .contentShape(Rectangle())
+                        }
+                        Spacer()
+                        Menu {
+                            ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
+                                Button("\(r, specifier: "%.2g")x") {
+                                    rate = r; player?.rate = r
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "gauge.with.dots.needle.50percent").font(.title2)
+                                Text("\(rate, specifier: "%.2g")x").font(.title3).bold()
+                            }
+                            .foregroundStyle(.white.opacity(0.75))
+                            .padding(.vertical, 14).padding(.leading, 24)
+                            .contentShape(Rectangle())
+                        }
+                        Button { showMore = true } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.title2).bold()
+                                .rotationEffect(.degrees(90))
+                                .foregroundStyle(.white.opacity(0.75))
+                                .padding(.vertical, 14).padding(.leading, 10)
+                                .contentShape(Rectangle())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    Spacer()
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(series.title)
+                            .font(.system(size: 20 * fontScale)).bold().foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                        Text(episodes.indices.contains(index)
+                             ? "第\(episodes[index].number)集 / 全\(episodes.count)集" : "")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.85))
                         GeometryReader { geo in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(.white.opacity(0.35)).frame(height: 3)
