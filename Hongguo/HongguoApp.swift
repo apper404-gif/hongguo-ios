@@ -705,7 +705,9 @@ struct PlayerView: View {
             if showControls {
                 VStack {
                     HStack {
-                        Button { dismiss() } label: {
+                        Button {
+                            if isLandscape { toggleLandscape() } else { dismiss() }
+                        } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.left").bold()
                                 Text(episodes.indices.contains(index)
