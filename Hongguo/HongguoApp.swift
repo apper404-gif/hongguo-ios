@@ -555,6 +555,25 @@ struct DetailView: View {
     }
 }
 
+struct PlayerLayerView: UIViewRepresentable {
+    let player: AVPlayer
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .black
+        let layer = AVPlayerLayer(player: player)
+        layer.videoGravity = .resizeAspectFill
+        v.layer.addSublayer(layer)
+        context.coordinator.layer = layer
+        return v
+    }
+    func updateUIView(_ v: UIView, context: Context) {
+        context.coordinator.layer?.frame = v.bounds
+        context.coordinator.layer?.player = player
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator { var layer: AVPlayerLayer? }
+}
+
 struct PlayerView: View {
     let series: SeriesSummary
     let episodes: [Episode]
@@ -569,7 +588,7 @@ struct PlayerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let player {
-                VideoPlayer(player: player).ignoresSafeArea()
+                PlayerLayerView(player: player).ignoresSafeArea()
             } else if !errorText.isEmpty {
                 VStack(spacing: 14) {
                     Text(errorText).foregroundStyle(.white).multilineTextAlignment(.center)
@@ -597,10 +616,8 @@ struct PlayerView: View {
                         }
                     }
                     Spacer()
-                    HStack(spacing: 12) {
-                        Button("上一集") { if index > 0 { index -= 1 } }
-                            .disabled(index <= 0)
-                        Button("选集") { showEpisodes = true }
+                    HStack {
+                        Spacer()
                         Menu("倍速 \(rate, specifier: "%.2g")x") {
                             ForEach([Float(0.75), 1.0, 1.25, 1.5, 2.0], id: \.self) { r in
                                 Button("\(r, specifier: "%.2g")x") {
@@ -608,8 +625,8 @@ struct PlayerView: View {
                                 }
                             }
                         }
-                        Button("下一集") { if index < episodes.count - 1 { index += 1 } }
-                            .disabled(index >= episodes.count - 1)
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: Capsule())
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(.ultraThinMaterial, in: Capsule())
@@ -622,7 +639,9 @@ struct PlayerView: View {
         .toolbar(showControls ? .visible : .hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(true)
-        .onTapGesture { withAnimation { showControls.toggle() } }
+        .onTapGesture {
+            if player?.rate == 0 { player?.rate = rate } else { player?.pause() }
+        }
         .gesture(DragGesture(minimumDistance: 60).onEnded { v in
             if v.translation.height < -60, index < episodes.count - 1 { index += 1 }
             if v.translation.height > 60, index > 0 { index -= 1 }
