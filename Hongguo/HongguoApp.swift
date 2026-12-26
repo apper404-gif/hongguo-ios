@@ -706,6 +706,7 @@ struct PlayerView: View {
     @State var fillScreen = false
     @State var fontScale: CGFloat = 1.0
     @State var notice = ""
+    @State var hideTask: Task<Void, Never>?
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -827,10 +828,13 @@ struct PlayerView: View {
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(true)
         .onTapGesture {
-            if player?.rate == 0 {
-                player?.rate = rate; isPaused = false
+            if isLandscape, !showControls {
+                scheduleHide()
+            } else if player?.rate == 0 {
+                player?.rate = rate; isPaused = false; scheduleHide()
             } else {
-                player?.pause(); isPaused = true
+                player?.pause(); isPaused = true; showControls = true
+                hideTask?.cancel()
             }
         }
         .gesture(DragGesture(minimumDistance: 60).onEnded { v in
@@ -932,8 +936,19 @@ struct PlayerView: View {
         .onDisappear { player?.pause() }
     }
 
+    func scheduleHide() {
+        hideTask?.cancel()
+        guard isLandscape else { showControls = true; return }
+        showControls = true
+        hideTask = Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled, isLandscape, !isPaused { showControls = false }
+        }
+    }
+
     func toggleLandscape() {
         isLandscape.toggle()
+        scheduleHide()
         let mask: UIInterfaceOrientationMask = isLandscape ? .landscapeRight : .portrait
         if let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
