@@ -688,6 +688,7 @@ struct PlayerView: View {
     @State var rate: Float = 1.0
     @State var progress: Double = 0
     @State var isLandscape = false
+    @State var isPaused = false
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -701,6 +702,13 @@ struct PlayerView: View {
                 }.padding()
             } else {
                 ProgressView().tint(.white)
+            }
+            if isPaused {
+                Image(systemName: "pause.fill")
+                    .font(.system(size: 72))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(28)
+                    .background(.black.opacity(0.35), in: Circle())
             }
             if showControls {
                 VStack {
@@ -790,7 +798,11 @@ struct PlayerView: View {
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(true)
         .onTapGesture {
-            if player?.rate == 0 { player?.rate = rate } else { player?.pause() }
+            if player?.rate == 0 {
+                player?.rate = rate; isPaused = false
+            } else {
+                player?.pause(); isPaused = true
+            }
         }
         .gesture(DragGesture(minimumDistance: 60).onEnded { v in
             if v.translation.height < -60, index < episodes.count - 1 { index += 1 }
