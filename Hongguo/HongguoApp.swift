@@ -157,14 +157,13 @@ struct HomeView: View {
                         if !store.history.isEmpty { continueWatching }
                         ranking
                         Text("为你推荐").font(.title3).bold().padding(.horizontal)
-                        SeriesGrid(items: store.items, store: store)
+                        SeriesGrid(items: store.items, store: store) { Task { await store.loadMore() } }
                         if store.loading { ProgressView().frame(maxWidth: .infinity) }
                         if !store.errorText.isEmpty {
                             Text(store.errorText).font(.footnote)
                                 .frame(maxWidth: .infinity)
                         }
-                        Button("加载更多") { Task { await store.loadMore() } }
-                            .frame(maxWidth: .infinity).padding(.bottom, 30)
+                        if store.loading { ProgressView().padding(.bottom, 30) }
                     }
                     .padding(.top, 8)
                 }
@@ -290,6 +289,7 @@ struct HomeView: View {
 struct SeriesGrid: View {
     let items: [SeriesSummary]
     @ObservedObject var store: Store
+    var onReachEnd: (() -> Void)? = nil
     let cols = [GridItem(.flexible()), GridItem(.flexible())]
     var body: some View {
         LazyVGrid(columns: cols, spacing: 14) {
@@ -323,6 +323,9 @@ struct SeriesGrid: View {
                     .overlay(RoundedRectangle(cornerRadius: 20)
                         .stroke(.white.opacity(0.8), lineWidth: 1))
                     .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+                }
+                .onAppear {
+                    if item.id == items.last?.id { onReachEnd?() }
                 }
             }
         }
