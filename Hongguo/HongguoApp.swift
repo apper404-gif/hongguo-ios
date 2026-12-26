@@ -1420,6 +1420,7 @@ struct PlayerView: View {
         }
         .task(id: index) { await load() }
         .onDisappear { player?.pause() }
+        .onDisappear { player?.pause() }
     }
 
     func scheduleHide() {
