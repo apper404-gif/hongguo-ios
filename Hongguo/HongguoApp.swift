@@ -895,12 +895,28 @@ struct PlayerView: View {
         }
         .offset(y: dragOffset)
         .gesture(DragGesture(minimumDistance: 20)
-            .onChanged { v in dragOffset = v.translation.height * 0.4 }
+            .onChanged { v in dragOffset = v.translation.height }
             .onEnded { v in
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                    dragOffset = 0
-                    if v.translation.height < -60, index < episodes.count - 1 { index += 1 }
-                    if v.translation.height > 60, index > 0 { index -= 1 }
+                // 参考红果：整页跟手滑动，松手滑出切集
+                let h = UIScreen.main.bounds.height
+                if v.translation.height < -80, index < episodes.count - 1 {
+                    withAnimation(.easeOut(duration: 0.25)) { dragOffset = -h }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        index += 1
+                        dragOffset = h * 0.3
+                        withAnimation(.easeOut(duration: 0.3)) { dragOffset = 0 }
+                    }
+                } else if v.translation.height > 80, index > 0 {
+                    withAnimation(.easeOut(duration: 0.25)) { dragOffset = h }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        index -= 1
+                        dragOffset = -h * 0.3
+                        withAnimation(.easeOut(duration: 0.3)) { dragOffset = 0 }
+                    }
+                } else {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        dragOffset = 0
+                    }
                 }
             })
 
