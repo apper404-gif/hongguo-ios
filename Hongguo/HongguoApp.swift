@@ -770,7 +770,7 @@ struct PlayerView: View {
                 PlayerLayerView(player: player, fill: fillScreen).ignoresSafeArea()
             } else if !errorText.isEmpty {
                 VStack(spacing: 14) {
-                    Text(errorText).foregroundStyle(.white).multilineTextAlignment(.center)
+                    Text(errorText).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
                     Button("重试") { Task { await load() } }
                         .buttonStyle(.borderedProminent)
                 }.padding()
@@ -796,7 +796,7 @@ struct PlayerView: View {
                                      ? "第\(episodes[index].number)集" : "")
                                     .font(.title3).bold()
                             }
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.white.opacity(0.75))
                             .padding(.vertical, 14).padding(.trailing, 24)
                             .contentShape(Rectangle())
                         }
@@ -812,7 +812,7 @@ struct PlayerView: View {
                                 Image(systemName: "gauge.with.dots.needle.50percent").font(.title2)
                                 Text("\(rate, specifier: "%.2g")x").font(.title3).bold()
                             }
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.white.opacity(0.75))
                             .padding(.vertical, 14).padding(.leading, 24)
                             .contentShape(Rectangle())
                         }
@@ -820,7 +820,7 @@ struct PlayerView: View {
                             Image(systemName: "ellipsis")
                                 .font(.title2).bold()
                                 .rotationEffect(.degrees(90))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.white.opacity(0.75))
                                 .padding(.vertical, 14).padding(.leading, 10)
                                 .contentShape(Rectangle())
                         }
@@ -830,7 +830,7 @@ struct PlayerView: View {
                     Spacer()
                     VStack(alignment: .leading, spacing: 8) {
                         Text(series.title)
-                            .font(.system(size: 20 * fontScale)).bold().foregroundStyle(.white).lineLimit(1)
+                            .font(.system(size: 20 * fontScale)).bold().foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                         Text(episodes.indices.contains(index)
                              ? "第\(episodes[index].number)集 / 全\(episodes.count)集" : "")
                             .font(.subheadline).foregroundStyle(.white.opacity(0.85))
@@ -865,11 +865,11 @@ struct PlayerView: View {
                                 .padding(.horizontal, 16).padding(.vertical, 14)
                                 .background(.white.opacity(0.22),
                                             in: RoundedRectangle(cornerRadius: 14))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.white.opacity(0.75))
                             }
                             Button { toggleLandscape() } label: {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.title3).foregroundStyle(.white)
+                                    .font(.title3).foregroundStyle(.white.opacity(0.75))
                                     .frame(width: 44, height: 44)
                             }
                         }
