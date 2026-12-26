@@ -1468,6 +1468,7 @@ struct PlayerView: View {
     }
 
     func load() async {
+        player?.pause()
         errorText = ""
         guard episodes.indices.contains(index), let c = store.ensureClient() else { return }
         store.recordHistory(series, episode: episodes[index].number)
