@@ -718,6 +718,9 @@ struct PlayerView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.left").font(.title2).bold()
+                                Text(episodes.indices.contains(index)
+                                     ? "第\(episodes[index].number)集" : "")
+                                    .font(.title3).bold()
                             }
                             .foregroundStyle(.white)
                             .padding(.vertical, 14).padding(.trailing, 24)
