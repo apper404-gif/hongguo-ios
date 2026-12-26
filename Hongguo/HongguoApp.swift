@@ -71,6 +71,16 @@ final class Store: ObservableObject {
             } else {
                 let page = try await c.search(cat, options: SearchOptions(tab: "剧集"))
                 items = page.items; cursor = ""
+                if items.contains(where: { $0.coverUrl.isEmpty }),
+                   let details = try? await c.getSeriesBatch(items.map(\.id)) {
+                    let covers = Dictionary(uniqueKeysWithValues:
+                        details.compactMap { d in d.series.map { ($0.id, $0.coverUrl) } })
+                    items = items.map { item in
+                        var it = item
+                        if it.coverUrl.isEmpty { it.coverUrl = covers[it.id] ?? "" }
+                        return it
+                    }
+                }
             }
             errorText = items.isEmpty ? "这个分类暂时没刷到剧" : ""
         } catch { errorText = "加载失败：\(error.localizedDescription)" }
@@ -91,6 +101,18 @@ final class Store: ObservableObject {
         do {
             let page = try await c.search(q, options: SearchOptions(tab: "剧集"))
             searchItems = page.items
+            if searchItems.contains(where: { $0.coverUrl.isEmpty }) {
+                let details = try? await c.getSeriesBatch(searchItems.map(\.id))
+                if let details {
+                    let covers = Dictionary(uniqueKeysWithValues:
+                        details.compactMap { d in d.series.map { ($0.id, $0.coverUrl) } })
+                    searchItems = searchItems.map { item in
+                        var it = item
+                        if it.coverUrl.isEmpty { it.coverUrl = covers[it.id] ?? "" }
+                        return it
+                    }
+                }
+            }
             errorText = page.items.isEmpty ? "没搜到，换个剧名试试" : ""
         } catch { errorText = "搜索失败：\(error.localizedDescription)" }
     }
@@ -148,6 +170,7 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("短剧")
+            .navigationBarTitleDisplayMode(.inline)
             .refreshable { await store.loadCategory(cat) }
         }
         .task { if store.items.isEmpty { await store.loadCategory(cat) } }
@@ -340,6 +363,7 @@ struct SearchView: View {
                 }
             }
             .navigationTitle("搜索")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索短剧名称、演员、关键词")
             .onSubmit(of: .search) {
                 let q = query.trimmingCharacters(in: .whitespaces)
@@ -414,6 +438,7 @@ struct MineView: View {
                 .scrollContentBackground(.hidden)
             }
             .navigationTitle("我的")
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
@@ -590,6 +615,8 @@ struct PlayerView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(showControls ? .visible : .hidden, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .statusBarHidden(true)
         .onTapGesture { withAnimation { showControls.toggle() } }
         .gesture(DragGesture(minimumDistance: 60).onEnded { v in
             if v.translation.height < -60, index < episodes.count - 1 { index += 1 }
