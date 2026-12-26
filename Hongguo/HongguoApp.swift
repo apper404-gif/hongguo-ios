@@ -721,7 +721,7 @@ struct PlayerView: View {
         guard index + 1 < episodes.count, let c = store.ensureClient() else { return }
         let next = episodes[index + 1]
         let file = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ep-\(next.id).mp4")
+            .appendingPathComponent("ep2-\(next.id).mp4")
         guard !FileManager.default.fileExists(atPath: file.path) else { return }
         Task.detached(priority: .background) {
             guard let result = try? await c.resolvePlayback(next.id),
@@ -755,7 +755,7 @@ struct PlayerView: View {
                     errorText = "这集加密且没拿到密钥"; return
                 }
                 let file = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ep-\(episodes[index].id).mp4")
+                    .appendingPathComponent("ep2-\(episodes[index].id).mp4")
                 if !FileManager.default.fileExists(atPath: file.path) {
                     errorText = "正在下载解密…"
                     let (data, _) = try await URLSession.shared.data(from: url)
