@@ -1468,7 +1468,6 @@ struct PlayerView: View {
     }
 
     func load() async {
-        player?.pause()
         errorText = ""
         guard episodes.indices.contains(index), let c = store.ensureClient() else { return }
         store.recordHistory(series, episode: episodes[index].number)
@@ -1507,6 +1506,7 @@ struct PlayerView: View {
             }
             loadingEpisode = false
             scheduleHide()
+            player?.pause()
             withAnimation(.easeInOut(duration: 0.3)) { player = p }
             p.play()
             p.rate = rate
