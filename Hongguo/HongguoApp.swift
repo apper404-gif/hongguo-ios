@@ -67,8 +67,18 @@ final class Store: ObservableObject {
         do {
             if cat == "精选" {
                 cursor = ""
-                let page = try await c.discover()
-                items = page.items; cursor = page.cursor
+                // 首页一次拉3页，避免只出几部就转圈
+                var all: [SeriesSummary] = []
+                var cur: String? = nil
+                for _ in 0..<3 {
+                    let page = try await c.discover(DiscoverOptions(cursor: cur))
+                    all += page.items
+                    cur = page.cursor
+                    if page.cursor.isEmpty { break }
+                }
+                var seen = Set<String>()
+                items = all.filter { seen.insert($0.id).inserted }
+                cursor = cur ?? ""
             } else {
                 let page = try await c.search(cat, options: SearchOptions(tab: "剧集"))
                 items = page.items; cursor = ""
@@ -91,8 +101,15 @@ final class Store: ObservableObject {
         guard let c = ensureClient(), !loading, !cursor.isEmpty else { return }
         loading = true; defer { loading = false }
         do {
-            let page = try await c.discover(DiscoverOptions(cursor: cursor))
-            items += page.items; cursor = page.cursor
+            var cur: String? = cursor
+            for _ in 0..<2 {
+                let page = try await c.discover(DiscoverOptions(cursor: cur))
+                let seen = Set(items.map(\.id))
+                items += page.items.filter { !seen.contains($0.id) }
+                cur = page.cursor
+                if page.cursor.isEmpty { break }
+            }
+            cursor = cur ?? ""
         } catch { errorText = "加载失败：\(error.localizedDescription)" }
     }
 
@@ -341,6 +358,8 @@ struct SeriesGrid: View {
                         }
                         Text(item.title).font(.subheadline).lineLimit(2)
                             .foregroundStyle(.primary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if item.episodeCount > 0 {
                             Text("全\(item.episodeCount)集").font(.caption)
                                 .foregroundStyle(.secondary)
@@ -353,7 +372,8 @@ struct SeriesGrid: View {
                     .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
                 }
                 .onAppear {
-                    if item.id == items.last?.id { onReachEnd?() }
+                    if let idx = items.firstIndex(where: { $0.id == item.id }),
+                       idx >= items.count - 6 { onReachEnd?() }
                 }
             }
         }
