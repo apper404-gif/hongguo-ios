@@ -564,21 +564,29 @@ struct DetailView: View {
 
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
-        v.backgroundColor = .black
-        let layer = AVPlayerLayer(player: player)
-        layer.videoGravity = .resizeAspectFill
-        v.layer.addSublayer(layer)
-        context.coordinator.layer = layer
+    final class LayerView: UIView {
+        let playerLayer = AVPlayerLayer()
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .black
+            playerLayer.videoGravity = .resizeAspectFill
+            layer.addSublayer(playerLayer)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            playerLayer.frame = bounds
+        }
+    }
+    func makeUIView(context: Context) -> LayerView {
+        let v = LayerView()
+        v.playerLayer.player = player
         return v
     }
-    func updateUIView(_ v: UIView, context: Context) {
-        context.coordinator.layer?.frame = v.bounds
-        context.coordinator.layer?.player = player
+    func updateUIView(_ v: LayerView, context: Context) {
+        if v.playerLayer.player !== player { v.playerLayer.player = player }
+        v.setNeedsLayout()
     }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var layer: AVPlayerLayer? }
 }
 
 struct PlayerView: View {
