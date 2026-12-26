@@ -884,7 +884,7 @@ struct PlayerView: View {
         .toolbar(.hidden, for: .tabBar)
         .statusBarHidden(true)
         .onTapGesture {
-            if isLandscape, !showControls {
+            if !showControls {
                 scheduleHide()
             } else if player?.rate == 0 {
                 player?.rate = rate; isPaused = false; scheduleHide()
@@ -1000,11 +1000,11 @@ struct PlayerView: View {
 
     func scheduleHide() {
         hideTask?.cancel()
-        guard isLandscape else { showControls = true; return }
         showControls = true
+        let delay: UInt64 = isLandscape ? 1_000_000_000 : 3_000_000_000
         hideTask = Task {
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            if !Task.isCancelled, isLandscape, !isPaused { showControls = false }
+            try? await Task.sleep(nanoseconds: delay)
+            if !Task.isCancelled, !isPaused { showControls = false }
         }
     }
 
@@ -1082,6 +1082,7 @@ struct PlayerView: View {
                 }
             }
             loadingEpisode = false
+            scheduleHide()
             p.play()
             p.rate = rate
             isPaused = false
