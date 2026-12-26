@@ -742,6 +742,28 @@ struct PlayerView: View {
                             .padding(.vertical, 14).padding(.leading, 24)
                             .contentShape(Rectangle())
                         }
+                        Menu {
+                            Button {
+                                store.toggleFav(series)
+                            } label: {
+                                Label(store.isFav(series.id) ? "取消收藏" : "收藏",
+                                      systemImage: store.isFav(series.id) ? "heart.fill" : "heart")
+                            }
+                            Button { showEpisodes = true } label: {
+                                Label("选集", systemImage: "list.bullet")
+                            }
+                            Button { toggleLandscape() } label: {
+                                Label(isLandscape ? "竖屏播放" : "横屏播放",
+                                      systemImage: "arrow.up.left.and.arrow.down.right")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.title2).bold()
+                                .rotationEffect(.degrees(90))
+                                .foregroundStyle(.white)
+                                .padding(.vertical, 14).padding(.leading, 10)
+                                .contentShape(Rectangle())
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
