@@ -1044,7 +1044,7 @@ struct PlayerView: View {
     }
 
     func load() async {
-        player?.pause(); player = nil; errorText = ""
+        errorText = ""
         guard episodes.indices.contains(index), let c = store.ensureClient() else { return }
         store.recordHistory(series, episode: episodes[index].number)
         do {
@@ -1073,7 +1073,6 @@ struct PlayerView: View {
                 errorText = ""
             }
             let p = AVPlayer(url: playURL)
-            player = p
             p.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
                 queue: .main) { t in
@@ -1083,6 +1082,7 @@ struct PlayerView: View {
             }
             loadingEpisode = false
             scheduleHide()
+            withAnimation(.easeInOut(duration: 0.3)) { player = p }
             p.play()
             p.rate = rate
             isPaused = false
