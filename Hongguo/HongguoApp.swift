@@ -21,6 +21,7 @@ struct SavedSeries: Codable, Identifiable, Hashable {
 @MainActor
 final class Store: ObservableObject {
     @Published var items: [SeriesSummary] = []
+    @Published var newItems: [SeriesSummary] = []
     @Published var searchItems: [SeriesSummary] = []
     @Published var loading = false
     @Published var errorText = ""
@@ -101,6 +102,26 @@ final class Store: ObservableObject {
         } catch { errorText = "加载失败：\(error.localizedDescription)" }
     }
 
+    // 今日上新：走上新日历接口，今天刚更新的剧搜索索引还没收录时靠它
+    func loadNewReleases() async {
+        guard let c = ensureClient(), newItems.isEmpty else { return }
+        var all: [SeriesSummary] = []
+        var cursor: String? = nil
+        for _ in 0..<3 {
+            guard let page = try? await c.newReleases(NewReleaseQuery(cursor: cursor))
+            else { break }
+            all += page.items.filter(\.online).map {
+                SeriesSummary(id: $0.seriesId, title: $0.title,
+                              description: $0.description, coverUrl: $0.coverUrl,
+                              episodeCount: $0.episodeCount)
+            }
+            if !page.hasMore || page.cursor.isEmpty { break }
+            cursor = page.cursor
+        }
+        var seen = Set<String>()
+        newItems = all.filter { seen.insert($0.id).inserted }
+    }
+
     func loadMore() async {
         guard let c = ensureClient(), !loading, !cursor.isEmpty else { return }
         loading = true; defer { loading = false }
@@ -123,6 +144,21 @@ final class Store: ObservableObject {
         do {
             let page = try await c.search(q, options: SearchOptions(pageSize: 20, tab: "剧集"))
             searchItems = page.items
+            // 今天刚更新的剧常只在综合结果里、或排在第二页，一并合并
+            var seenIds = Set(searchItems.map(\.id))
+            if let mixed = try? await c.search(q, options: SearchOptions(pageSize: 20)) {
+                for item in mixed.items where !seenIds.contains(item.id) {
+                    seenIds.insert(item.id); searchItems.append(item)
+                }
+            }
+            if !page.cursor.isEmpty,
+               let page2 = try? await c.search(
+                   q, options: SearchOptions(cursor: page.cursor, pageSize: 20, tab: "剧集")) {
+                for item in page2.items where !seenIds.contains(item.id) {
+                    seenIds.insert(item.id); searchItems.append(item)
+                }
+            }
+            searchItems.sort { $0.title == q && $1.title != q }
             // 模糊查询：结果少时拆词/截段再搜，合并去重，标题含关键词的排前面
             if searchItems.count < 8, q.count >= 3 {
                 var keywords = q.split(separator: " ").map(String.init)
@@ -204,6 +240,7 @@ struct HomeView: View {
                         categoryBar
                         if !store.items.isEmpty { banner }
                         if !store.history.isEmpty { continueWatching }
+                        if !store.newItems.isEmpty { newReleases }
                         ranking
                         Text("为你推荐").font(.title3).bold().padding(.horizontal)
                         SeriesGrid(items: store.items, store: store) { Task { await store.loadMore() } }
@@ -221,7 +258,7 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await store.loadCategory(cat) }
         }
-        .task { if store.items.isEmpty { await store.loadCategory(cat) } }
+        .task { if store.items.isEmpty { await store.loadCategory(cat) }; await store.loadNewReleases() }
     }
 
     var categoryBar: some View {
@@ -294,6 +331,34 @@ struct HomeView: View {
                                 Text(h.title).font(.caption).lineLimit(1)
                                 Text("看到第\(h.lastEpisode)集").font(.caption2)
                                     .foregroundStyle(.secondary)
+                            }
+                            .frame(width: 96)
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    var newReleases: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("今日上新").font(.title3).bold().padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(store.newItems, id: \.id) { item in
+                        NavigationLink { DetailView(series: item, store: store) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                AsyncImage(url: URL(string: item.coverUrl)) { img in
+                                    img.resizable().aspectRatio(3/4, contentMode: .fill)
+                                } placeholder: { Color.gray.opacity(0.3).aspectRatio(3/4, contentMode: .fill) }
+                                .frame(width: 96, height: 128).clipped().cornerRadius(12)
+                                Text(item.title).font(.caption).lineLimit(1)
+                                    .foregroundStyle(.primary)
+                                if item.episodeCount > 0 {
+                                    Text("全\(item.episodeCount)集")
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                             .frame(width: 96)
                         }
@@ -615,6 +680,9 @@ struct DetailView: View {
     @ObservedObject var store: Store
     @State var episodes: [Episode] = []
     @State var errorText = ""
+    @State var authorName = ""
+    @State var authorWorks: [SeriesSummary] = []
+    @State var seasonList: [Season] = []
     let cols = [GridItem(.adaptive(minimum: 64))]
     var resumeIndex: Int {
         guard let last = store.history.first(where: { $0.id == series.id })?.lastEpisode,
@@ -680,13 +748,66 @@ struct DetailView: View {
                             .disabled(!ep.playable)
                         }
                     }
+                    if seasonList.count > 1 {
+                        Text("选季").font(.headline)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(seasonList, id: \.seriesId) { season in
+                                    if season.seriesId == series.id {
+                                        Text("第\(season.index)季 · 当前")
+                                            .padding(.horizontal, 14).padding(.vertical, 8)
+                                            .background(Color.accentColor, in: Capsule())
+                                            .foregroundStyle(.white)
+                                    } else {
+                                        NavigationLink {
+                                            DetailView(series: SeriesSummary(
+                                                id: season.seriesId, title: season.title,
+                                                coverUrl: season.coverUrl,
+                                                episodeCount: season.episodeCount), store: store)
+                                        } label: {
+                                            Text("第\(season.index)季")
+                                                .padding(.horizontal, 14).padding(.vertical, 8)
+                                                .background(.white.opacity(0.6), in: Capsule())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !authorWorks.isEmpty {
+                        Text(authorName.isEmpty ? "作者其他作品" : "\(authorName) 的其他作品")
+                            .font(.headline)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 12) {
+                                ForEach(authorWorks, id: \.id) { work in
+                                    NavigationLink {
+                                        DetailView(series: work, store: store)
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            AsyncImage(url: URL(string: work.coverUrl)) { img in
+                                                img.resizable().aspectRatio(3/4, contentMode: .fill)
+                                            } placeholder: { Color.gray.opacity(0.3) }
+                                            .frame(width: 110, height: 147).clipped().cornerRadius(12)
+                                            Text(work.title).font(.subheadline).lineLimit(2)
+                                                .foregroundStyle(.primary)
+                                            if work.episodeCount > 0 {
+                                                Text("全\(work.episodeCount)集")
+                                                    .font(.caption).foregroundStyle(.secondary)
+                                            }
+                                        }
+                                        .frame(width: 110, alignment: .leading)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 .padding()
             }
         }
         .navigationTitle("详情")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await loadEpisodes() }
+        .task { await loadEpisodes(); await loadExtras() }
     }
 
     func loadEpisodes() async {
@@ -704,6 +825,29 @@ struct DetailView: View {
             episodes = all.sorted { $0.number < $1.number }
             if episodes.isEmpty { errorText = "没有分集数据" }
         } catch { errorText = "分集加载失败：\(error.localizedDescription)" }
+    }
+
+    // 作者其他作品 + 选季：作者名优先取详情，搜作者名取其作品（排除本剧）
+    func loadExtras() async {
+        guard let c = store.ensureClient() else { return }
+        if let album = try? await c.seasons(series.id), album.seasons.count > 1 {
+            seasonList = album.seasons.sorted { $0.index < $1.index }
+        }
+        var author = series.author
+        if author.isEmpty, let detail = try? await c.getSeries(series.id) {
+            author = detail.author
+            if author.isEmpty {
+                author = detail.rows.first { $0.kind == .authorName }?.text ?? ""
+            }
+        }
+        authorName = author
+        guard !author.isEmpty,
+              let page = try? await c.search(author, options: SearchOptions(pageSize: 20, tab: "剧集"))
+        else { return }
+        var works = page.items.filter { $0.id != series.id }
+        let sameAuthor = works.filter { $0.author == author }
+        if !sameAuthor.isEmpty { works = sameAuthor }
+        authorWorks = Array(works.prefix(12))
     }
 }
 
@@ -747,9 +891,16 @@ struct AirPlayButton: UIViewRepresentable {
 
 struct PlayerView: View {
     @Environment(\.dismiss) var dismiss
-    let series: SeriesSummary
-    let episodes: [Episode]
+    @State var series: SeriesSummary
+    @State var episodes: [Episode]
     @State var index: Int
+    @State var loadingNextSeason = false
+    init(series: SeriesSummary, episodes: [Episode], index: Int, store: Store) {
+        _series = State(initialValue: series)
+        _episodes = State(initialValue: episodes)
+        _index = State(initialValue: index)
+        self.store = store
+    }
     @ObservedObject var store: Store
     @State var player: AVPlayer?
     @State var errorText = ""
@@ -883,7 +1034,9 @@ struct PlayerView: View {
             .onEnded { v in
                 // 参考红果：整页跟手滑动，松手滑出切集
                 let h = UIScreen.main.bounds.height
-                if v.translation.height < -80, index < episodes.count - 1 {
+                if v.translation.height < -80, index >= episodes.count - 1 {
+                    Task { await playNextSeason() }
+                } else if v.translation.height < -80, index < episodes.count - 1 {
                     withAnimation(.easeOut(duration: 0.25)) { dragOffset = -h }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                         index += 1
@@ -994,7 +1147,7 @@ struct PlayerView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .task(id: index) { await load() }
+        .task(id: "\(series.id)-\(index)") { await load() }
         .onDisappear { player?.pause() }
         .onDisappear { player?.pause() }
     }
@@ -1042,6 +1195,35 @@ struct PlayerView: View {
                 }
             }
         }
+    }
+
+    // 本季播完自动连播下一季第1集；没有下一季就停在结尾
+    func playNextSeason() async {
+        guard !loadingNextSeason, let c = store.ensureClient() else { return }
+        loadingNextSeason = true
+        defer { loadingNextSeason = false }
+        guard let album = try? await c.seasons(series.id) else { return }
+        let seasons = album.seasons.sorted { $0.index < $1.index }
+        guard let pos = seasons.firstIndex(where: { $0.seriesId == series.id }),
+              let next = seasons.dropFirst(pos + 1).first(where: { $0.episodeCount > 0 })
+        else { notice = "已经是最后一季了"; return }
+        var all: [Episode] = []
+        var cursor: String? = nil
+        for _ in 0..<10 {
+            guard let page = try? await c.listEpisodes(
+                next.seriesId, options: EpisodeOptions(cursor: cursor, pageSize: 100))
+            else { break }
+            all += page.items
+            if !page.hasMore || page.cursor.isEmpty { break }
+            cursor = page.cursor
+        }
+        let eps = all.sorted { $0.number < $1.number }
+        guard !eps.isEmpty else { notice = "下一季暂无分集"; return }
+        series = SeriesSummary(id: next.seriesId, title: next.title,
+                               coverUrl: next.coverUrl,
+                               episodeCount: next.episodeCount, author: series.author)
+        episodes = eps
+        index = 0
     }
 
     func load() async {
@@ -1095,6 +1277,7 @@ struct PlayerView: View {
                 forName: .AVPlayerItemDidPlayToEndTime,
                 object: p.currentItem, queue: .main) { _ in
                 if index < episodes.count - 1 { index += 1 }
+                else { Task { await playNextSeason() } }
             }
             preloadNext()
         } catch { errorText = "播放失败：\(error.localizedDescription)" }
