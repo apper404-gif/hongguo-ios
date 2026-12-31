@@ -2,7 +2,7 @@ name: Hongguo
 options:
   bundleIdPrefix: com.hongguo
   deploymentTarget:
-    iOS: "26.0"
+    iOS: "18.0"
 packages:
   Openhongguo:
     url: https://github.com/beilunyang/openhongguo.git
