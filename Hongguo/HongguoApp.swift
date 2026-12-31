@@ -895,6 +895,7 @@ struct PlayerView: View {
     @State var episodes: [Episode]
     @State var index: Int
     @State var loadingNextSeason = false
+    @State var preparedSeason: (series: SeriesSummary, episodes: [Episode])?
     init(series: SeriesSummary, episodes: [Episode], index: Int, store: Store) {
         _series = State(initialValue: series)
         _episodes = State(initialValue: episodes)
@@ -1173,32 +1174,89 @@ struct PlayerView: View {
 
     func preloadNext() {
         guard let c = store.ensureClient() else { return }
-        for offset in 1...2 {
+        for offset in 1...3 {
             guard index + offset < episodes.count else { continue }
             let next = episodes[index + offset]
             let file = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ep2-\(next.id)-\(maxHeight).mp4")
             guard !FileManager.default.fileExists(atPath: file.path) else { continue }
             let h = maxHeight
-            Task.detached(priority: .background) {
+            Task.detached(priority: .userInitiated) {
                 guard let result = try? await c.resolvePlayback(next.id),
                       let stream = result.playback.streams.filter({ !$0.url.isEmpty && $0.height <= h })
                           .max(by: { $0.height < $1.height })
                           ?? result.playback.streams.min(by: { $0.height < $1.height }),
                       let url = URL(string: stream.url) else { return }
+                guard let (data, _) = try? await URLSession.shared.data(from: url)
+                else { return }
                 if stream.protected {
                     guard let key = result.contentKey?.key,
-                          let (data, _) = try? await URLSession.shared.data(from: url),
                           let plain = CENCDecrypt.decrypt(data: data, keyHex: key)
                     else { return }
                     try? plain.write(to: file)
+                } else {
+                    try? data.write(to: file)
                 }
             }
         }
     }
 
+    // 最后一集播放期间提前备好下一季（分集+第1集缓存），播完无感切过去
+    func prepareNextSeason() {
+        guard preparedSeason == nil, index >= episodes.count - 1,
+              let c = store.ensureClient() else { return }
+        let currentId = series.id
+        let author = series.author
+        let h = maxHeight
+        Task {
+            guard let album = try? await c.seasons(currentId) else { return }
+            let seasons = album.seasons.sorted { $0.index < $1.index }
+            guard let pos = seasons.firstIndex(where: { $0.seriesId == currentId }),
+                  let next = seasons.dropFirst(pos + 1).first(where: { $0.episodeCount > 0 })
+            else { return }
+            var all: [Episode] = []
+            var cursor: String? = nil
+            for _ in 0..<10 {
+                guard let page = try? await c.listEpisodes(
+                    next.seriesId, options: EpisodeOptions(cursor: cursor, pageSize: 100))
+                else { break }
+                all += page.items
+                if !page.hasMore || page.cursor.isEmpty { break }
+                cursor = page.cursor
+            }
+            let eps = all.sorted { $0.number < $1.number }
+            guard let first = eps.first else { return }
+            preparedSeason = (SeriesSummary(id: next.seriesId, title: next.title,
+                                            coverUrl: next.coverUrl,
+                                            episodeCount: next.episodeCount, author: author), eps)
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ep2-\(first.id)-\(h).mp4")
+            guard !FileManager.default.fileExists(atPath: file.path),
+                  let result = try? await c.resolvePlayback(first.id),
+                  let stream = result.playback.streams.filter({ !$0.url.isEmpty && $0.height <= h })
+                      .max(by: { $0.height < $1.height })
+                      ?? result.playback.streams.min(by: { $0.height < $1.height }),
+                  let url = URL(string: stream.url),
+                  let (data, _) = try? await URLSession.shared.data(from: url)
+            else { return }
+            if stream.protected {
+                if let key = result.contentKey?.key,
+                   let plain = CENCDecrypt.decrypt(data: data, keyHex: key) {
+                    try? plain.write(to: file)
+                }
+            } else { try? data.write(to: file) }
+        }
+    }
+
     // 本季播完自动连播下一季第1集；没有下一季就停在结尾
     func playNextSeason() async {
+        if let prepared = preparedSeason {
+            preparedSeason = nil
+            series = prepared.series
+            episodes = prepared.episodes
+            index = 0
+            return
+        }
         guard !loadingNextSeason, let c = store.ensureClient() else { return }
         loadingNextSeason = true
         defer { loadingNextSeason = false }
@@ -1230,6 +1288,12 @@ struct PlayerView: View {
         errorText = ""
         guard episodes.indices.contains(index), let c = store.ensureClient() else { return }
         store.recordHistory(series, episode: episodes[index].number)
+        let cached = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ep2-\(episodes[index].id)-\(maxHeight).mp4")
+        if FileManager.default.fileExists(atPath: cached.path) {
+            startPlayback(url: cached)
+            return
+        }
         do {
             let result = try await c.resolvePlayback(episodes[index].id)
             let streams = result.playback.streams.filter { !$0.url.isEmpty }
@@ -1237,49 +1301,55 @@ struct PlayerView: View {
                   let url = URL(string: stream.url) else {
                 errorText = "这集没有可用播放地址"; return
             }
-            var playURL = url
+            // 整集下到本地再播，并留作缓存，后面连播直接命中
+            loadingEpisode = true
+            let (data, _) = try await URLSession.shared.data(from: url)
             if stream.protected {
-                guard let key = result.contentKey?.key, !key.isEmpty else {
-                    errorText = "这集加密且没拿到密钥"; return
+                guard let key = result.contentKey?.key, !key.isEmpty,
+                      let plain = CENCDecrypt.decrypt(data: data, keyHex: key) else {
+                    errorText = "解密失败"; return
                 }
-                let file = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ep2-\(episodes[index].id)-\(maxHeight).mp4")
-                if !FileManager.default.fileExists(atPath: file.path) {
-                    loadingEpisode = true
-                    let (data, _) = try await URLSession.shared.data(from: url)
-                    guard let plain = CENCDecrypt.decrypt(data: data, keyHex: key) else {
-                        errorText = "解密失败"; return
-                    }
-                    try plain.write(to: file)
-                }
-                playURL = file
-                errorText = ""
+                try plain.write(to: cached)
+            } else {
+                try data.write(to: cached)
             }
-            let p = AVPlayer(url: playURL)
+            errorText = ""
+            startPlayback(url: cached)
+        } catch { errorText = "播放失败：\(error.localizedDescription)" }
+    }
+
+    // 复用同一个播放器换集，无动画无黑屏，播完自动下一集/下一季
+    func startPlayback(url: URL) {
+        let item = AVPlayerItem(url: url)
+        let p: AVPlayer
+        if let existing = player {
+            existing.replaceCurrentItem(with: item)
+            p = existing
+        } else {
+            p = AVPlayer(playerItem: item)
+            player = p
             p.addPeriodicTimeObserver(
                 forInterval: CMTime(seconds: 0.5, preferredTimescale: 600),
-                queue: .main) { t in
-                if let dur = p.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
+                queue: .main) { [weak p] t in
+                if let dur = p?.currentItem?.duration.seconds, dur.isFinite, dur > 0 {
                     progress = t.seconds / dur
                 }
             }
-            loadingEpisode = false
-            scheduleHide()
-            player?.pause()
-            withAnimation(.easeInOut(duration: 0.3)) { player = p }
-            p.play()
-            p.rate = rate
-            isPaused = false
-            // 自动连播：播完自动下一集
-            NotificationCenter.default.removeObserver(
-                self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
-            NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime,
-                object: p.currentItem, queue: .main) { _ in
-                if index < episodes.count - 1 { index += 1 }
-                else { Task { await playNextSeason() } }
-            }
-            preloadNext()
-        } catch { errorText = "播放失败：\(error.localizedDescription)" }
+        }
+        loadingEpisode = false
+        scheduleHide()
+        p.play()
+        p.rate = rate
+        isPaused = false
+        NotificationCenter.default.removeObserver(
+            self, name: .AVPlayerItemDidPlayToEndTime, object: nil)
+        NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item, queue: .main) { _ in
+            if index < episodes.count - 1 { index += 1 }
+            else { Task { await playNextSeason() } }
+        }
+        preloadNext()
+        prepareNextSeason()
     }
 }
