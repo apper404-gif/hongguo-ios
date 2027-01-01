@@ -1,0 +1,27 @@
+workflows:
+  ios-unsigned:
+    name: Hongguo unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate project
+        script: xcodegen generate
+      - name: Build unsigned IPA
+        script: |
+          set -e
+          xcodebuild -project Hongguo.xcodeproj -scheme Hongguo -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build
+          APP=$(find build -name "Hongguo.app" -maxdepth 6 | head -1)
+          echo "APP=$APP"
+          test -n "$APP"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qr Hongguo-v1.6.4.ipa Payload
+          ls -lh Hongguo-v1.6.4.ipa
+    artifacts:
+      - Hongguo-v1.6.4.ipa
