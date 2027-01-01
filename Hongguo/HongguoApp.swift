@@ -1193,9 +1193,9 @@ struct PlayerView: View {
                     guard let key = result.contentKey?.key,
                           let plain = CENCDecrypt.decrypt(data: data, keyHex: key)
                     else { return }
-                    try? plain.write(to: file)
+                    try? plain.write(to: file, options: .atomic)
                 } else {
-                    try? data.write(to: file)
+                    try? data.write(to: file, options: .atomic)
                 }
             }
         }
@@ -1242,9 +1242,9 @@ struct PlayerView: View {
             if stream.protected {
                 if let key = result.contentKey?.key,
                    let plain = CENCDecrypt.decrypt(data: data, keyHex: key) {
-                    try? plain.write(to: file)
+                    try? plain.write(to: file, options: .atomic)
                 }
-            } else { try? data.write(to: file) }
+            } else { try? data.write(to: file, options: .atomic) }
         }
     }
 
@@ -1290,10 +1290,12 @@ struct PlayerView: View {
         store.recordHistory(series, episode: episodes[index].number)
         let cached = FileManager.default.temporaryDirectory
             .appendingPathComponent("ep2-\(episodes[index].id)-\(maxHeight).mp4")
-        if FileManager.default.fileExists(atPath: cached.path) {
+        let cachedSize = (try? FileManager.default.attributesOfItem(atPath: cached.path)[.size] as? NSNumber)??.intValue ?? 0
+        if cachedSize > 100_000 {
             startPlayback(url: cached)
             return
         }
+        if cachedSize > 0 { try? FileManager.default.removeItem(at: cached) }
         do {
             let result = try await c.resolvePlayback(episodes[index].id)
             let streams = result.playback.streams.filter { !$0.url.isEmpty }
@@ -1309,9 +1311,9 @@ struct PlayerView: View {
                       let plain = CENCDecrypt.decrypt(data: data, keyHex: key) else {
                     errorText = "解密失败"; return
                 }
-                try plain.write(to: cached)
+                try plain.write(to: cached, options: .atomic)
             } else {
-                try data.write(to: cached)
+                try data.write(to: cached, options: .atomic)
             }
             errorText = ""
             startPlayback(url: cached)
