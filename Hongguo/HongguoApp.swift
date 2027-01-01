@@ -23,6 +23,9 @@ final class Store: ObservableObject {
     @Published var items: [SeriesSummary] = []
     @Published var newItems: [SeriesSummary] = []
     @Published var searchItems: [SeriesSummary] = []
+    @Published var guesses: [HotItem] = []
+    @Published var hotBoards: [HotBoard] = []
+    @Published var suggestions: [Suggestion] = []
     @Published var loading = false
     @Published var errorText = ""
     @Published var favorites: [SavedSeries] = []
@@ -78,6 +81,18 @@ final class Store: ObservableObject {
         if let client { return client }
         do { let c = try OpenhongguoClient.create(); client = c; return c }
         catch { errorText = "初始化失败：\(error.localizedDescription)"; return nil }
+    }
+
+    func loadSearchHome() async {
+        guard let c = ensureClient(), hotBoards.isEmpty else { return }
+        if let hot = try? await c.hotSearch() {
+            guesses = hot.guesses
+            hotBoards = hot.boards
+        }
+    }
+    func loadSuggestions(_ prefix: String) async {
+        guard let c = ensureClient(), !prefix.isEmpty else { suggestions = []; return }
+        suggestions = (try? await c.suggest(prefix)) ?? []
     }
 
     func loadCategory(_ cat: String) async {
@@ -567,29 +582,23 @@ struct SearchView: View {
     @State var query = ""
     @State var historyWords: [String] = UserDefaults.standard.stringArray(forKey: "searchWords") ?? []
     @State var searchTask: Task<Void, Never>?
+    @State var submitted = false
     var body: some View {
         NavigationStack {
             ZStack {
                 GlassBG()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if store.searchItems.isEmpty && !historyWords.isEmpty {
-                            HStack {
-                                Text("搜索历史").font(.headline)
-                                Spacer()
-                                Button("清空") {
-                                    historyWords = []
-                                    UserDefaults.standard.removeObject(forKey: "searchWords")
-                                }.font(.caption)
-                            }.padding(.horizontal)
-                            FlowWords(words: historyWords) { w in
-                                query = w; Task { await store.search(w) }
+                    VStack(alignment: .leading, spacing: 16) {
+                        if submitted {
+                            SeriesGrid(items: store.searchItems, store: store)
+                            if store.loading { ProgressView().frame(maxWidth: .infinity) }
+                            if !store.errorText.isEmpty {
+                                Text(store.errorText).font(.footnote).frame(maxWidth: .infinity)
                             }
-                        }
-                        SeriesGrid(items: store.searchItems, store: store)
-                        if store.loading { ProgressView().frame(maxWidth: .infinity) }
-                        if !store.errorText.isEmpty {
-                            Text(store.errorText).font(.footnote).frame(maxWidth: .infinity)
+                        } else if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                            suggestionList
+                        } else {
+                            searchHome
                         }
                     }
                     .padding(.top, 8)
@@ -598,25 +607,139 @@ struct SearchView: View {
             .navigationTitle("搜索")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "搜索短剧名称、演员、关键词")
+            .task { await store.loadSearchHome() }
             .onChange(of: query) { _, newValue in
-                // 边打字边出内容：停顿0.4秒自动搜
+                submitted = false
                 searchTask?.cancel()
                 let q = newValue.trimmingCharacters(in: .whitespaces)
-                guard q.count >= 1 else { store.searchItems = []; return }
+                guard !q.isEmpty else { store.suggestions = []; return }
                 searchTask = Task {
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    if !Task.isCancelled { await store.search(q) }
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    if !Task.isCancelled { await store.loadSuggestions(q) }
                 }
             }
-            .onSubmit(of: .search) {
-                let q = query.trimmingCharacters(in: .whitespaces)
-                guard !q.isEmpty else { return }
-                historyWords.removeAll { $0 == q }
-                historyWords.insert(q, at: 0)
-                UserDefaults.standard.set(Array(historyWords.prefix(20)), forKey: "searchWords")
-                Task { await store.search(q) }
+            .onSubmit(of: .search) { runSearch(query) }
+        }
+    }
+
+    func runSearch(_ raw: String) {
+        let q = raw.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        query = q
+        submitted = true
+        historyWords.removeAll { $0 == q }
+        historyWords.insert(q, at: 0)
+        UserDefaults.standard.set(Array(historyWords.prefix(20)), forKey: "searchWords")
+        Task { await store.search(q) }
+    }
+
+    // 空状态：搜索历史 + 猜你想搜 + 热搜榜（参考红果搜索页）
+    @ViewBuilder var searchHome: some View {
+        if !historyWords.isEmpty {
+            HStack {
+                Text("搜索历史").font(.headline)
+                Spacer()
+                Button {
+                    historyWords = []
+                    UserDefaults.standard.removeObject(forKey: "searchWords")
+                } label: { Image(systemName: "trash").foregroundStyle(.secondary) }
+            }.padding(.horizontal)
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading),
+                                GridItem(.flexible(), alignment: .leading)], spacing: 10) {
+                ForEach(historyWords.prefix(6), id: \.self) { w in
+                    Button(w) { runSearch(w) }
+                        .lineLimit(1).foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.padding(.horizontal)
+        }
+        if !store.guesses.isEmpty {
+            Text("猜你想搜").font(.headline).padding(.horizontal)
+            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading),
+                                GridItem(.flexible(), alignment: .leading)], spacing: 10) {
+                ForEach(store.guesses.prefix(4), id: \.title) { g in
+                    Button(g.title) { runSearch(g.title) }
+                        .lineLimit(1).foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.padding(.horizontal)
+        }
+        ForEach(store.hotBoards, id: \.name) { board in
+            if !board.items.isEmpty {
+                Text(board.name.isEmpty ? "热搜榜" : board.name)
+                    .font(.headline).padding(.horizontal)
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()),
+                                    GridItem(.flexible())], spacing: 10) {
+                    ForEach(board.items.prefix(6), id: \.seriesId) { item in
+                        NavigationLink {
+                            DetailView(series: SeriesSummary(
+                                id: item.seriesId, title: item.title,
+                                coverUrl: item.coverUrl,
+                                episodeCount: item.episodeCount), store: store)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ZStack(alignment: .topLeading) {
+                                    AsyncImage(url: URL(string: item.coverUrl)) { img in
+                                        img.resizable().scaledToFill()
+                                    } placeholder: { Color.gray.opacity(0.2) }
+                                    .aspectRatio(3/4, contentMode: .fill)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                                    Text("\(item.position)")
+                                        .font(.caption).bold().foregroundStyle(.white)
+                                        .padding(.horizontal, 7).padding(.vertical, 3)
+                                        .background(item.position <= 3 ? Color.orange : Color.black.opacity(0.45),
+                                                    in: Capsule())
+                                        .padding(6)
+                                    if !item.tag.isEmpty {
+                                        Text(item.tag).font(.caption2).bold()
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 6).padding(.vertical, 2)
+                                            .background(Color.green, in: Capsule())
+                                            .frame(maxWidth: .infinity, alignment: .trailing)
+                                            .padding(6)
+                                    }
+                                }
+                                Text(item.title).font(.caption).lineLimit(1)
+                                    .foregroundStyle(.primary)
+                                if !item.searchScore.isEmpty {
+                                    Text(item.searchScore).font(.caption2)
+                                        .foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                }.padding(.horizontal)
             }
         }
+    }
+
+    // 打字联想：关键词橙色高亮，点一条直接搜
+    var suggestionList: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(store.suggestions, id: \.text) { sug in
+                Button { runSearch(sug.text) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .foregroundStyle(.secondary).font(.footnote)
+                        Text(highlighted(sug.text, keyword: query))
+                            .foregroundStyle(.primary).lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal).padding(.vertical, 11)
+                    .contentShape(Rectangle())
+                }
+                Divider().padding(.leading, 44)
+            }
+        }
+    }
+
+    func highlighted(_ text: String, keyword: String) -> AttributedString {
+        var attr = AttributedString(text)
+        let kw = keyword.trimmingCharacters(in: .whitespaces)
+        if !kw.isEmpty, let range = attr.range(of: kw) {
+            attr[range].foregroundColor = .orange
+        }
+        return attr
     }
 }
 
