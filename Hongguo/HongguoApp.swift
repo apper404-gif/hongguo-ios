@@ -34,6 +34,20 @@ final class Store: ObservableObject {
     init() {
         favorites = Self.load("favorites")
         history = Self.load("history")
+        if let d = UserDefaults.standard.data(forKey: "homeItems"),
+           let v = try? JSONDecoder().decode([SeriesSummary].self, from: d) { items = v }
+        if let d = UserDefaults.standard.data(forKey: "homeNewItems"),
+           let v = try? JSONDecoder().decode([SeriesSummary].self, from: d) { newItems = v }
+        // 封面图大缓存，二次打开封面秒出
+        URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
+    }
+    func saveHomeCache() {
+        if !items.isEmpty {
+            UserDefaults.standard.set(try? JSONEncoder().encode(Array(items.prefix(60))), forKey: "homeItems")
+        }
+        if !newItems.isEmpty {
+            UserDefaults.standard.set(try? JSONEncoder().encode(Array(newItems.prefix(30))), forKey: "homeNewItems")
+        }
     }
     static func load(_ key: String) -> [SavedSeries] {
         guard let d = UserDefaults.standard.data(forKey: key),
@@ -98,28 +112,38 @@ final class Store: ObservableObject {
                     }
                 }
             }
+            if cat == "精选" { saveHomeCache() }
             errorText = items.isEmpty ? "这个分类暂时没刷到剧" : ""
         } catch { errorText = "加载失败：\(error.localizedDescription)" }
     }
 
-    // 今日上新：走上新日历接口，今天刚更新的剧搜索索引还没收录时靠它
+    // 今日上新：走上新日历接口，今天刚更新的剧搜索索引还没收录时靠它。
+    // 不按 online 过滤（字段不可靠会把整页滤空），今天为空就退到昨天。
     func loadNewReleases() async {
-        guard let c = ensureClient(), newItems.isEmpty else { return }
-        var all: [SeriesSummary] = []
-        var cursor: String? = nil
-        for _ in 0..<3 {
-            guard let page = try? await c.newReleases(NewReleaseQuery(cursor: cursor))
-            else { break }
-            all += page.items.filter(\.online).map {
-                SeriesSummary(id: $0.seriesId, title: $0.title,
-                              description: $0.description, coverUrl: $0.coverUrl,
-                              episodeCount: $0.episodeCount)
+        guard let c = ensureClient() else { return }
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyyMMdd"
+        for dayOffset in [0, -1] {
+            let date = fmt.string(from: Calendar.current.date(
+                byAdding: .day, value: dayOffset, to: Date()) ?? Date())
+            var all: [SeriesSummary] = []
+            var cursor: String? = nil
+            for _ in 0..<3 {
+                guard let page = try? await c.newReleases(
+                    NewReleaseQuery(date: date, cursor: cursor))
+                else { break }
+                all += page.items.map {
+                    SeriesSummary(id: $0.seriesId, title: $0.title,
+                                  description: $0.description, coverUrl: $0.coverUrl,
+                                  episodeCount: $0.episodeCount)
+                }
+                if !page.hasMore || page.cursor.isEmpty { break }
+                cursor = page.cursor
             }
-            if !page.hasMore || page.cursor.isEmpty { break }
-            cursor = page.cursor
+            var seen = Set<String>()
+            let deduped = all.filter { seen.insert($0.id).inserted }
+            if !deduped.isEmpty { newItems = deduped; saveHomeCache(); return }
         }
-        var seen = Set<String>()
-        newItems = all.filter { seen.insert($0.id).inserted }
     }
 
     func loadMore() async {
@@ -258,7 +282,11 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await store.loadCategory(cat) }
         }
-        .task { if store.items.isEmpty { await store.loadCategory(cat) }; await store.loadNewReleases() }
+        .task {
+            async let category: Void = store.loadCategory(cat)
+            async let releases: Void = store.loadNewReleases()
+            _ = await (category, releases)
+        }
     }
 
     var categoryBar: some View {
